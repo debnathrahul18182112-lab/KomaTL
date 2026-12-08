@@ -1,0 +1,6 @@
+{
+  "name": "KomaTL",
+  "description": "Native Android manga library, multi-format importer, and English translation queue manager.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

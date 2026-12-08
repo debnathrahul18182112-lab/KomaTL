@@ -1,0 +1,6 @@
+{
+  "latestVersion": "1.0.0",
+  "latestVersionCode": 1,
+  "releaseNotes": "- Initial KomaTL release\n- Unlimited English manga translation via Gemini API\n- Supports .cbz, .zip, .cbr/.rar, .pdf, and Gallery images\n- In-app reader with press-and-hold original peek & .cbz export",
+  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/latest"
+}

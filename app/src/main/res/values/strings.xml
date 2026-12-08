@@ -1,0 +1,136 @@
+<resources>
+    <string name="app_name">KomaTL</string>
+
+    <!-- Bottom Navigation -->
+    <string name="nav_library">Library</string>
+    <string name="nav_queue">Queue</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Library Screen -->
+    <string name="library_title">Library</string>
+    <string name="library_import_fab">Import Manga</string>
+    <string name="library_empty_title">Your Manga Shelf is Empty</string>
+    <string name="library_empty_subtitle">Import CBZ, ZIP, CBR, RAR, PDF archives or unlimited gallery images to begin organizing and preparing chapters for English translation.</string>
+    <string name="library_empty_cta">Import First Chapter</string>
+    <string name="library_chapters_count">%1$d chapters</string>
+    <string name="library_chapter_singular">1 chapter</string>
+    <string name="library_pages_badge">%1$d pages</string>
+    <string name="library_progress_label">%1$d / %2$d translated</string>
+    <string name="library_queued_badge">Queued</string>
+    <string name="library_delete_title">Delete Chapter?</string>
+    <string name="library_delete_message">This permanently removes \"%1$s\" and its extracted pages from device storage.</string>
+    <string name="library_delete_confirm">Delete</string>
+    <string name="library_cancel">Cancel</string>
+    <string name="library_search_hint">Search chapters...</string>
+
+    <!-- Import Sheet -->
+    <string name="import_sheet_title">Import Manga</string>
+    <string name="import_sheet_subtitle">No page limit — pages are sorted naturally and stored locally.</string>
+    <string name="import_archive_title">Archive or PDF Document</string>
+    <string name="import_archive_desc">Select .cbz, .zip, .cbr, .rar, or .pdf files from storage</string>
+    <string name="import_gallery_title">Photo Gallery Picker</string>
+    <string name="import_gallery_desc">Select multiple JPG, PNG, or WebP manga pages from your gallery</string>
+    <string name="import_files_title">Multi-Image File Browser</string>
+    <string name="import_files_desc">Pick unlimited image files directly from any folder</string>
+    <string name="import_working_title">Importing Manga…</string>
+
+    <!-- Importer Messages -->
+    <string name="import_error_rar5">RAR5 archives aren\'t supported directly — please repack as .cbz or .zip</string>
+    <string name="import_error_no_images">No supported image pages were found in the selected file.</string>
+    <string name="import_error_unsupported">Unsupported file format. Please choose .cbz, .zip, .cbr, .rar, .pdf, or image files.</string>
+    <string name="import_success">Imported \"%1$s\" (%2$d pages)</string>
+
+    <!-- Queue Screen -->
+    <string name="queue_title">Translation Queue</string>
+    <string name="queue_banner_ready_plural">%1$d Gemini API keys configured • Rotation ready</string>
+    <string name="queue_banner_ready_single">1 Gemini API key configured • Ready</string>
+    <string name="queue_banner_missing">No Gemini API keys configured yet</string>
+    <string name="queue_banner_missing_sub">Add at least one key in Settings to start translating chapters.</string>
+    <string name="queue_configure_cta">Configure</string>
+    <string name="queue_active_section">Queued for English Translation</string>
+    <string name="queue_status_idle">Waiting in queue</string>
+    <string name="queue_status_active">Translating now</string>
+    <string name="queue_start">Start Queue</string>
+    <string name="queue_resume">Resume</string>
+    <string name="queue_pause">Pause</string>
+    <string name="queue_cancel">Cancel</string>
+    <string name="queue_progress_pages">Page %1$d / %2$d</string>
+    <string name="queue_active_key_badge">Key #%1$d of %2$d</string>
+    <string name="queue_empty_title">Queue is Empty</string>
+    <string name="queue_empty_subtitle">Tap any imported chapter below to queue it for English translation.</string>
+    <string name="queue_library_section">Tap a Chapter to Queue</string>
+    <string name="queue_no_library_hint">Import a manga chapter in the Library tab first.</string>
+    <string name="queue_clear_all">Clear Queue</string>
+
+    <!-- Library Translate Action -->
+    <string name="library_action_translate">Translate</string>
+    <string name="library_action_translating">Translating…</string>
+    <string name="library_action_queued">Queued</string>
+    <string name="library_action_translated">Translated</string>
+
+    <!-- Manga Reader & Export -->
+    <string name="reader_no_pages">No pages available for this chapter.</string>
+    <string name="reader_hold_hint">Tap for controls • Press &amp; hold to compare original</string>
+    <string name="reader_comparing_original">ORIGINAL • Release for English</string>
+    <string name="reader_viewing_original">VIEWING ORIGINAL</string>
+    <string name="reader_mode_original">Original</string>
+    <string name="reader_mode_english">English</string>
+    <string name="reader_export_cbz">Export .cbz</string>
+    <string name="reader_page_counter">Page %1$d / %2$d</string>
+    <string name="reader_badge_translated">English</string>
+    <string name="reader_badge_original">Original</string>
+    <string name="reader_retranslate_page">Re-translate Page</string>
+    <string name="reader_retranslating">Translating…</string>
+    <string name="reader_retranslating_page_n">Re-translating page %1$d…</string>
+    <string name="reader_page_cd">Manga page %1$d</string>
+    <string name="cd_reader_back">Back to library</string>
+    <string name="cd_reader_toggle_original">Toggle original and English pages</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_keys_section">Gemini API Keys</string>
+    <string name="settings_keys_subtitle">Add multiple keys to automatically rotate when a free-tier quota is reached.</string>
+    <string name="settings_add_key">Add Key</string>
+    <string name="settings_ai_studio_note">Need a free API key? Create one in Google AI Studio</string>
+    <string name="settings_ai_studio_action">Open Google AI Studio</string>
+    <string name="settings_no_keys">No API keys added yet. Tap \"Add Key\" to store your first Gemini key locally.</string>
+    <string name="settings_key_dialog_title">Add Gemini API Key</string>
+    <string name="settings_key_label_hint">Optional label (e.g., Personal, Backup 1)</string>
+    <string name="settings_key_value_hint">Paste API key (AIza...)</string>
+    <string name="settings_key_save">Save Key</string>
+
+    <string name="settings_translation_section">Translation Preferences</string>
+    <string name="settings_model_label">Gemini Model</string>
+    <string name="settings_custom_model_hint">Enter custom model ID (e.g., gemini-4-hydrogen)</string>
+    <string name="settings_target_language_title">Target Language</string>
+    <string name="settings_target_language_value">English (Natural Manga Style)</string>
+    <string name="settings_sfx_title">Translate Sound Effects (SFX)</string>
+    <string name="settings_sfx_subtitle">Detect and localize onomatopoeia and handwritten SFX text</string>
+    <string name="settings_retry_title">Auto-Retry on Rate Limit (429)</string>
+    <string name="settings_retry_subtitle">Automatically rotate API keys and back off on quota limits</string>
+
+    <string name="settings_updates_section">App Updates</string>
+    <string name="settings_check_updates">Check for Updates</string>
+    <string name="settings_checking_updates">Checking…</string>
+    <string name="settings_update_up_to_date">You\'re on the latest version (v%1$s)</string>
+    <string name="settings_update_available_title">Update Available</string>
+    <string name="settings_update_version_change">v%1$s → v%2$s</string>
+    <string name="settings_update_download">Download Update</string>
+    <string name="settings_update_later">Later</string>
+
+    <string name="settings_about_section">About</string>
+    <string name="settings_about_desc">Offline-first native manga library and English translation studio built for crisp reading and multi-format imports.</string>
+    <string name="settings_dev_title">Built by Rahul Debnath</string>
+    <string name="settings_dev_handle">@debnathrahul18182112-lab</string>
+
+    <!-- Accessibility Content Descriptions -->
+    <string name="cd_import_manga">Import manga chapter</string>
+    <string name="cd_delete_chapter">Delete chapter</string>
+    <string name="cd_move_up">Move up in priority</string>
+    <string name="cd_move_down">Move down in priority</string>
+    <string name="cd_delete_key">Delete API key</string>
+    <string name="cd_toggle_key_visibility">Toggle API key visibility</string>
+    <string name="cd_remove_from_queue">Remove from queue</string>
+    <string name="cd_chapter_cover">Chapter cover artwork</string>
+    <string name="cd_empty_library_art">Floating manga panels illustration</string>
+</resources>

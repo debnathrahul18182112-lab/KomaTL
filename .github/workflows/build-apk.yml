@@ -1,0 +1,195 @@
+name: Build and Release KomaTL APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+  schedule:
+    # Keep actions/cache@v4 entry alive (GitHub evicts caches unused for 7 days)
+    - cron: '0 0 */5 * *'
+
+permissions:
+  contents: write
+
+env:
+  APP_NAME: KomaTL
+
+jobs:
+  keep-keystore-cache-alive:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Restore persistent keystore cache to reset TTL
+        uses: actions/cache@v4
+        with:
+          path: .keystore-cache
+          key: persistent-upload-keystore-v1
+
+  build-and-release:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Cache Gradle packages and wrapper
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', '**/libs.versions.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Restore or save persistent keystore cache
+        uses: actions/cache@v4
+        with:
+          path: .keystore-cache
+          key: persistent-upload-keystore-v1
+
+      - name: Configure Zero-Secret Persistent Signing
+        env:
+          SECRET_KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          if [ -n "${SECRET_KEYSTORE_BASE64:-}" ] && [ -n "${SECRET_KEYSTORE_PASSWORD:-}" ] && [ -n "${SECRET_KEY_ALIAS:-}" ] && [ -n "${SECRET_KEY_PASSWORD:-}" ]; then
+            echo "Using repository secret keystore."
+            echo "$SECRET_KEYSTORE_BASE64" | base64 --decode > signing.jks
+            SIGN_ALIAS="$SECRET_KEY_ALIAS"
+            SIGN_STORE_PASS="$SECRET_KEYSTORE_PASSWORD"
+            SIGN_KEY_PASS="$SECRET_KEY_PASSWORD"
+          elif [ -f "debug.keystore.base64" ]; then
+            echo "Using repo-root debug.keystore.base64."
+            base64 --decode debug.keystore.base64 > signing.jks
+            SIGN_ALIAS="androiddebugkey"
+            SIGN_STORE_PASS="android"
+            SIGN_KEY_PASS="android"
+          else
+            echo "Using persistent cached PKCS12 upload keystore."
+            mkdir -p .keystore-cache
+            SIGN_ALIAS="upload"
+            SIGN_STORE_PASS="persistent-upload-key-pass"
+            SIGN_KEY_PASS="persistent-upload-key-pass"
+            if [ ! -f ".keystore-cache/upload-key.jks" ]; then
+              echo "Generating persistent upload-key.jks for the first time..."
+              keytool -genkeypair \
+                -storetype PKCS12 \
+                -keystore .keystore-cache/upload-key.jks \
+                -storepass "$SIGN_STORE_PASS" \
+                -keypass "$SIGN_KEY_PASS" \
+                -alias "$SIGN_ALIAS" \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Rahul Debnath, OU=Android, O=debnathrahul18182112-lab, L=Kolkata, ST=West Bengal, C=IN"
+            fi
+            cp .keystore-cache/upload-key.jks signing.jks
+          fi
+
+          echo "::add-mask::$SIGN_STORE_PASS"
+          echo "::add-mask::$SIGN_KEY_PASS"
+
+          {
+            echo "SIGN_ALIAS=$SIGN_ALIAS"
+            echo "SIGN_STORE_PASS=$SIGN_STORE_PASS"
+            echo "SIGN_KEY_PASS=$SIGN_KEY_PASS"
+          } >> "$GITHUB_ENV"
+
+          # Ensure Gradle's template release signingConfig (alias "upload") always has a valid keystore during assembleRelease
+          if [ "$SIGN_ALIAS" = "upload" ]; then
+            {
+              echo "KEYSTORE_PATH=$PWD/signing.jks"
+              echo "STORE_PASSWORD=$SIGN_STORE_PASS"
+              echo "KEY_PASSWORD=$SIGN_KEY_PASS"
+            } >> "$GITHUB_ENV"
+          else
+            GRADLE_TEMP_PASS="temp-gradle-build-pass"
+            echo "::add-mask::$GRADLE_TEMP_PASS"
+            keytool -genkeypair \
+              -storetype PKCS12 \
+              -keystore gradle-temp-upload.jks \
+              -storepass "$GRADLE_TEMP_PASS" \
+              -keypass "$GRADLE_TEMP_PASS" \
+              -alias upload \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10 \
+              -dname "CN=KomaTL Build, O=KomaTL, C=IN"
+            {
+              echo "KEYSTORE_PATH=$PWD/gradle-temp-upload.jks"
+              echo "STORE_PASSWORD=$GRADLE_TEMP_PASS"
+              echo "KEY_PASSWORD=$GRADLE_TEMP_PASS"
+            } >> "$GITHUB_ENV"
+          fi
+
+      - name: Accept Android SDK licenses
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+
+      - name: Build release APK with Gradle
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Align, sign, and verify final release APK
+        run: |
+          set -euo pipefail
+
+          VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)
+          if [ -z "${VERSION_NAME:-}" ]; then
+            VERSION_NAME="1.0.0"
+          fi
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "Detected VERSION_NAME: $VERSION_NAME"
+
+          RAW_APK=$(find app/build/outputs/apk/release -maxdepth 2 -type f -name "*.apk" | head -n 1)
+          if [ -z "${RAW_APK:-}" ] || [ ! -f "$RAW_APK" ]; then
+            echo "Error: Could not locate release APK in app/build/outputs/apk/release/"
+            exit 1
+          fi
+          echo "Found release APK: $RAW_APK"
+
+          BUILD_TOOLS_DIR=$(ls -d "${ANDROID_HOME}"/build-tools/* | sort -V | tail -n 1)
+          echo "Using build-tools: $BUILD_TOOLS_DIR"
+
+          mkdir -p release
+          ALIGNED_APK="release/${APP_NAME}-v${VERSION_NAME}-aligned.apk"
+          FINAL_APK="release/${APP_NAME}-v${VERSION_NAME}.apk"
+
+          "$BUILD_TOOLS_DIR/zipalign" -f -p 4 "$RAW_APK" "$ALIGNED_APK"
+
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks signing.jks \
+            --ks-key-alias "$SIGN_ALIAS" \
+            --ks-pass "pass:$SIGN_STORE_PASS" \
+            --key-pass "pass:$SIGN_KEY_PASS" \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$FINAL_APK" \
+            "$ALIGNED_APK"
+
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose "$FINAL_APK"
+
+          rm -f "$ALIGNED_APK" signing.jks gradle-temp-upload.jks "${FINAL_APK}.idsig"
+          ls -lh "$FINAL_APK"
+
+      - name: Publish APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION_NAME }}
+          name: ${{ env.APP_NAME }} v${{ env.VERSION_NAME }}
+          generate_release_notes: true
+          files: release/${{ env.APP_NAME }}-v${{ env.VERSION_NAME }}.apk
