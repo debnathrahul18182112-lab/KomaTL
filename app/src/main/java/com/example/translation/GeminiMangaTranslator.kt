@@ -28,8 +28,19 @@ data class TranslatedBubble(
     val ymax: Int,
     val xmax: Int,
     val text: String,
-    val isSfx: Boolean
+    val isSfx: Boolean,
+    val shape: String = "oval"
 )
+
+data class DiscoveredModel(
+    val id: String,
+    val displayName: String
+)
+
+sealed interface ModelDiscoveryResult {
+    data class Success(val models: List<DiscoveredModel>) : ModelDiscoveryResult
+    data class Error(val message: String) : ModelDiscoveryResult
+}
 
 sealed interface PageTranslationResult {
     data class Success(
@@ -45,18 +56,99 @@ sealed interface PageTranslationResult {
 
 /**
  * Gemini Vision REST translator using standard HttpURLConnection and org.json.
- * Handles safe JPEG downscaling (<=1400px), strict JSON parsing, multi-key rotation,
- * and exponential backoff retry on HTTP 429 rate limits.
+ * Supports AQ.* and AIza* Google AI Studio keys, live model discovery, anime-safe BLOCK_NONE
+ * safety settings, thinking-part filtering, multi-key rotation, and 429 exponential backoff.
  */
 class GeminiMangaTranslator {
 
     companion object {
-        const val DEFAULT_MODEL_ID = "gemini-4-hydrogen"
+        const val DEFAULT_MODEL_ID = "gemini-3.5-flash-lite"
         private const val MAX_API_IMAGE_DIM = 1400
-        private const val API_JPEG_QUALITY = 82
+        private const val API_JPEG_QUALITY = 85
         private const val CONNECT_TIMEOUT_MS = 25_000
         private const val READ_TIMEOUT_MS = 90_000
         private val BACKOFF_SECONDS = intArrayOf(5, 10, 20, 30, 30)
+    }
+
+    /**
+     * Queries Google's /v1beta/models endpoint using the user's API key to return the exact
+     * list of Gemini generateContent models enabled on that key.
+     */
+    suspend fun fetchAvailableModels(apiKey: String): ModelDiscoveryResult = withContext(Dispatchers.IO) {
+        val cleanedKey = apiKey.trim()
+        if (cleanedKey.isEmpty()) {
+            return@withContext ModelDiscoveryResult.Error("Add a Gemini API key first.")
+        }
+
+        val encodedKey = URLEncoder.encode(cleanedKey, "UTF-8")
+        val endpoint = "https://generativelanguage.googleapis.com/v1beta/models?key=$encodedKey&pageSize=100"
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = 25_000
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("x-goog-api-key", cleanedKey)
+            }
+
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.let { input ->
+                BufferedReader(InputStreamReader(input, Charsets.UTF_8)).use { it.readText() }
+            }.orEmpty()
+
+            if (code !in 200..299) {
+                val msg = extractApiErrorMessage(body) ?: "HTTP $code"
+                return@withContext ModelDiscoveryResult.Error("Could not list models ($code): $msg")
+            }
+
+            val root = JSONObject(body)
+            val arr = root.optJSONArray("models") ?: JSONArray()
+            val discovered = mutableListOf<DiscoveredModel>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val rawName = obj.optString("name", "")
+                val id = rawName.removePrefix("models/").trim()
+                if (!id.startsWith("gemini-", ignoreCase = true)) continue
+                if (id.contains("embedding", ignoreCase = true) ||
+                    id.contains("tts", ignoreCase = true) ||
+                    id.contains("imagen", ignoreCase = true) ||
+                    id.contains("aqa", ignoreCase = true) ||
+                    id.contains("audio", ignoreCase = true)
+                ) {
+                    continue
+                }
+
+                val methods = obj.optJSONArray("supportedGenerationMethods")
+                var supportsGenerate = false
+                if (methods != null) {
+                    for (m in 0 until methods.length()) {
+                        if (methods.optString(m) == "generateContent") {
+                            supportsGenerate = true
+                            break
+                        }
+                    }
+                }
+                if (!supportsGenerate) continue
+
+                val displayName = obj.optString("displayName", id).ifBlank { id }
+                discovered.add(DiscoveredModel(id = id, displayName = displayName))
+            }
+
+            val sorted = discovered.sortedByDescending { it.id }
+            if (sorted.isEmpty()) {
+                ModelDiscoveryResult.Error("No compatible Gemini vision models were returned for this API key.")
+            } else {
+                ModelDiscoveryResult.Success(sorted)
+            }
+        } catch (e: Exception) {
+            ModelDiscoveryResult.Error(
+                "Could not fetch models: ${e.localizedMessage ?: "Network error"}"
+            )
+        } finally {
+            connection?.disconnect()
+        }
     }
 
     suspend fun translatePage(
@@ -79,13 +171,7 @@ class GeminiMangaTranslator {
             return@withContext PageTranslationResult.Failure("Source page image is missing.")
         }
 
-        val resolvedModelId = modelId.trim().let { candidate ->
-            if (candidate.isEmpty() || candidate.startsWith("gemini-2.5-", ignoreCase = true)) {
-                DEFAULT_MODEL_ID
-            } else {
-                candidate
-            }
-        }
+        val resolvedModelId = modelId.trim().ifEmpty { DEFAULT_MODEL_ID }
 
         val base64Image = try {
             encodeDownscaledJpegBase64(imageFile)
@@ -159,8 +245,11 @@ class GeminiMangaTranslator {
 
                     is HttpCallResult.FatalError -> {
                         allKeysRateLimited = false
-                        lastErrorMessage = httpResult.detail
-                        // Break out on non-retryable 400/404 model errors
+                        lastErrorMessage = if (httpResult.httpCode == 404) {
+                            "Model \"$resolvedModelId\" is not enabled on this API key (404). Open Settings and tap \"Detect Models\" to pick a supported model."
+                        } else {
+                            httpResult.detail
+                        }
                         if (httpResult.httpCode in 400..499 && httpResult.httpCode != 429) {
                             return@withContext PageTranslationResult.Failure(lastErrorMessage)
                         }
@@ -182,7 +271,7 @@ class GeminiMangaTranslator {
                 currentKeyIdx = (currentKeyIdx + 1) % totalKeys
             } else {
                 val msg = if (allKeysRateLimited) {
-                    "All API keys reached rate limit (429). Wait a moment or add another key in Settings."
+                    "Model \"$resolvedModelId\" hit quota/rate limit (429). Try gemini-3.5-flash-lite or tap \"Detect Models\" in Settings (note: consumer Gemini Pro does not include paid AI Studio API billing)."
                 } else {
                     lastErrorMessage
                 }
@@ -236,25 +325,33 @@ class GeminiMangaTranslator {
 
     private fun buildRequestJson(base64Jpeg: String, translateSfx: Boolean): String {
         val sfxRule = if (translateSfx) {
-            "Also detect handwritten sound effects (SFX / onomatopoeia) and set \"isSfx\": true for them."
+            "Also detect major handwritten sound effects (SFX) and set \"isSfx\": true, \"shape\": \"none\". Keep SFX translations short (1-2 words like FWOOO, SLAM, WHOOSH)."
         } else {
-            "Do NOT include handwritten sound effects (SFX / onomatopoeia) — translate only speech bubbles, thought bubbles, and narration boxes."
+            "Do NOT include handwritten sound effects (SFX / onomatopoeia) — translate ONLY speech bubbles, thought bubbles, narration boxes, and chapter titles."
         }
 
         val prompt = """
-You are an expert professional manga localizer and typesetter.
-Analyze this manga page carefully and detect every speech bubble, thought bubble, and narration box.
+You are a professional English manga localizer and typesetter producing clean official-quality English manga pages.
+Analyze this manga page and detect every speech bubble, thought bubble, shout bubble, and narration caption box.
 $sfxRule
 
-Translation rules:
-1. Translate all detected text into crisp, natural, idiomatic English manga dialogue.
-2. Never output robotic literal phrasing, never output romaji, and never include translator notes.
-3. Ignore page numbers, margin credits, and scanlator watermarks.
-4. Keep lines concise so they typeset cleanly inside each bubble.
-5. Return ONLY a JSON array of objects in this exact schema:
-[{"box": [ymin, xmin, ymax, xmax], "text": "English text", "isSfx": false}]
-6. Coordinates [ymin, xmin, ymax, xmax] must be integers on a normalized 0 to 1000 scale tightly bounding the text area inside each bubble.
-7. If the page has no translatable text, return [].
+CRITICAL BOUNDING BOX RULES:
+1. For EVERY speech/thought/shout bubble, "box": [ymin, xmin, ymax, xmax] MUST span the ENTIRE clean interior width and height of the speech bubble (from inner left wall to inner right wall, inner top wall to inner bottom wall — NEVER a skinny narrow strip around vertical Japanese text!). Stay inside the bubble's black outline so you do not cover faces or hair.
+2. Set "shape" to:
+   - "oval" for normal rounded, oval, cloud, or spiky speech/thought bubbles
+   - "rect" for rectangular narration or caption boxes
+   - "none" for borderless text floating directly over artwork or sound effects
+3. Merge text that belongs inside the same single speech bubble into ONE entry instead of splitting it into separate boxes.
+
+TRANSLATION RULES:
+1. Translate into crisp, natural, punchy, idiomatic English manga dialogue (use natural contractions like WE'VE, CAN'T, YOU'D, WON'T; sound like a professional English manga volume).
+2. NEVER output robotic literal phrasing, NEVER output romaji, NEVER output translator notes.
+3. Ignore page numbers, magazine margins, and scanlator watermarks.
+4. Keep English dialogue natural and concise so it typesets cleanly with full words inside each bubble.
+
+Return ONLY a JSON array of objects in this exact schema:
+[{"box": [ymin, xmin, ymax, xmax], "text": "WE'VE FINALLY FOUND YOU.", "isSfx": false, "shape": "oval"}]
+Coordinates must be integers on a normalized 0 to 1000 scale. If the page has no translatable text, return [].
         """.trimIndent()
 
         val textPart = JSONObject().put("text", prompt)
@@ -271,9 +368,24 @@ Translation rules:
             .put("responseMimeType", "application/json")
             .put("temperature", 0.2)
 
+        val safetySettings = JSONArray()
+        listOf(
+            "HARM_CATEGORY_HARASSMENT",
+            "HARM_CATEGORY_HATE_SPEECH",
+            "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+            "HARM_CATEGORY_DANGEROUS_CONTENT"
+        ).forEach { category ->
+            safetySettings.put(
+                JSONObject()
+                    .put("category", category)
+                    .put("threshold", "BLOCK_NONE")
+            )
+        }
+
         return JSONObject()
             .put("contents", JSONArray().put(content))
             .put("generationConfig", generationConfig)
+            .put("safetySettings", safetySettings)
             .toString()
     }
 
@@ -304,6 +416,7 @@ Translation rules:
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 setRequestProperty("Accept", "application/json")
+                setRequestProperty("x-goog-api-key", apiKey)
             }
 
             OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { writer ->
@@ -355,8 +468,8 @@ Translation rules:
     }
 
     /**
-     * Bulletproof parser that unwraps Gemini candidate text, strips accidental markdown fences,
-     * extracts the JSON array safely, clamps coordinates to 0..1000, and drops empty entries.
+     * Bulletproof parser that skips thinking parts from Gemini 3.8/4 models, strips accidental
+     * markdown fences, extracts the JSON array safely, clamps coordinates, and drops empty entries.
      */
     internal fun parseBubblesFromResponse(rawResponse: String): List<TranslatedBubble> {
         if (rawResponse.isBlank()) return emptyList()
@@ -369,7 +482,10 @@ Translation rules:
             val parts = content.optJSONArray("parts") ?: return emptyList()
             buildString {
                 for (i in 0 until parts.length()) {
-                    val partText = parts.optJSONObject(i)?.optString("text", "").orEmpty()
+                    val part = parts.optJSONObject(i) ?: continue
+                    // Skip internal reasoning/thought parts on Gemini 3.8 / 4 thinking models
+                    if (part.optBoolean("thought", false)) continue
+                    val partText = part.optString("text", "")
                     if (partText.isNotBlank()) {
                         if (isNotEmpty()) append('\n')
                         append(partText)
@@ -387,7 +503,6 @@ Translation rules:
         var cleaned = modelOutput.trim()
         if (cleaned.isEmpty()) return emptyList()
 
-        // Strip markdown code fences if present (```json ... ``` or ``` ... ```)
         if (cleaned.startsWith("```")) {
             val firstNewline = cleaned.indexOf('\n')
             if (firstNewline != -1) {
@@ -400,7 +515,6 @@ Translation rules:
             cleaned = cleaned.trim()
         }
 
-        // Locate outermost JSON array
         val startIdx = cleaned.indexOf('[')
         val endIdx = cleaned.lastIndexOf(']')
         if (startIdx == -1 || endIdx <= startIdx) return emptyList()
@@ -417,6 +531,7 @@ Translation rules:
             val obj = jsonArray.optJSONObject(i) ?: continue
             val text = obj.optString("text", "")
                 .replace("\\n", "\n")
+                .replace(Regex("[ \\t]+"), " ")
                 .trim()
             if (text.isEmpty()) continue
 
@@ -439,10 +554,14 @@ Translation rules:
             val xmin = minOf(x1, x2)
             val xmax = maxOf(x1, x2)
 
-            // Ignore degenerate boxes
             if (ymax - ymin < 6 || xmax - xmin < 6) continue
 
             val isSfx = obj.optBoolean("isSfx", false)
+            val shape = obj.optString("shape", if (isSfx) "none" else "oval")
+                .lowercase()
+                .takeIf { it in setOf("oval", "rect", "none") }
+                ?: if (isSfx) "none" else "oval"
+
             results.add(
                 TranslatedBubble(
                     ymin = ymin,
@@ -450,7 +569,8 @@ Translation rules:
                     ymax = ymax,
                     xmax = xmax,
                     text = text,
-                    isSfx = isSfx
+                    isSfx = isSfx,
+                    shape = shape
                 )
             )
         }

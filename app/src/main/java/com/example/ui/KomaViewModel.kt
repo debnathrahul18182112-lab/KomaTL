@@ -355,6 +355,14 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(settings = updated) }
     }
 
+    fun selectFetchedModel(modelId: String) {
+        val updated = settingsRepository.selectFetchedModel(modelId)
+        _uiState.update { it.copy(settings = updated) }
+        viewModelScope.launch {
+            _events.emit(KomaUiEvent.ShowSnackbar("Selected model: $modelId"))
+        }
+    }
+
     fun updateCustomModelId(modelId: String) {
         val updated = settingsRepository.updateCustomModelId(modelId)
         _uiState.update { it.copy(settings = updated) }

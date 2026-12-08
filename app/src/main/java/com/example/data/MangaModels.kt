@@ -49,15 +49,15 @@ enum class ModelPreset(
     val title: String,
     val description: String
 ) {
-    GEMINI_4_HYDROGEN(
-        modelId = "gemini-4-hydrogen",
-        title = "gemini-4-hydrogen",
-        description = "Default - Gemini 4 Fast & Accurate (Free Tier)"
-    ),
     GEMINI_3_5_FLASH_LITE(
         modelId = "gemini-3.5-flash-lite",
         title = "gemini-3.5-flash-lite",
-        description = "High Quota & Fastest (Free Tier)"
+        description = "Default - High Quota & Fastest (Free Tier)"
+    ),
+    GEMINI_4_HYDROGEN(
+        modelId = "gemini-4-hydrogen",
+        title = "gemini-4-hydrogen",
+        description = "Gemini 4 Fast & Accurate"
     ),
     GEMINI_3_8_FLASH(
         modelId = "gemini-3.8-flash",
@@ -67,51 +67,41 @@ enum class ModelPreset(
     GEMINI_4_NEON(
         modelId = "gemini-4-neon",
         title = "gemini-4-neon",
-        description = "Deep Reasoning (Paid Tier)"
+        description = "Deep Reasoning (Paid API Billing)"
     ),
     GEMINI_4_CARBON(
         modelId = "gemini-4-carbon",
         title = "gemini-4-carbon",
-        description = "Strongest Reasoning (Paid Tier)"
+        description = "Strongest Reasoning (Paid API Billing)"
     ),
     CUSTOM(
         modelId = "custom",
         title = "Custom Model",
-        description = "Specify any custom Gemini model ID"
+        description = "Use any detected or custom Gemini model ID"
     );
 
     companion object {
-        const val DEFAULT_MODEL_ID = "gemini-4-hydrogen"
+        const val DEFAULT_MODEL_ID = "gemini-3.5-flash-lite"
 
         fun fromStored(value: String?): ModelPreset {
             val trimmed = value?.trim().orEmpty()
-            if (trimmed.isEmpty() ||
-                trimmed.startsWith("gemini-2.5-", ignoreCase = true) ||
-                trimmed in setOf("FLASH", "FLASH_LITE", "PRO")
-            ) {
-                return GEMINI_4_HYDROGEN
-            }
+            if (trimmed.isEmpty()) return GEMINI_3_5_FLASH_LITE
             return entries.firstOrNull { it.name == trimmed || it.modelId == trimmed }
-                ?: GEMINI_4_HYDROGEN
+                ?: GEMINI_3_5_FLASH_LITE
         }
     }
 }
 
 data class AppSettings(
     val apiKeys: List<ApiKeyEntry> = emptyList(),
-    val modelPreset: ModelPreset = ModelPreset.GEMINI_4_HYDROGEN,
+    val modelPreset: ModelPreset = ModelPreset.GEMINI_3_5_FLASH_LITE,
     val customModelId: String = "",
     val translateSfx: Boolean = true,
     val autoRetryRateLimit: Boolean = true
 ) {
     val activeModelId: String
         get() = if (modelPreset == ModelPreset.CUSTOM) {
-            val cleaned = customModelId.trim()
-            if (cleaned.isEmpty() || cleaned.startsWith("gemini-2.5-", ignoreCase = true)) {
-                ModelPreset.DEFAULT_MODEL_ID
-            } else {
-                cleaned
-            }
+            customModelId.trim().ifEmpty { ModelPreset.DEFAULT_MODEL_ID }
         } else {
             modelPreset.modelId
         }

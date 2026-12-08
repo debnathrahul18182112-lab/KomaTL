@@ -27,34 +27,8 @@ class SettingsRepository(context: Context) {
     fun loadSettings(): AppSettings {
         val keys = parseApiKeys(prefs.getString(KEY_API_KEYS_JSON, null))
         val rawStoredPreset = prefs.getString(KEY_MODEL_PRESET, null)
-        val rawStoredCustom = prefs.getString(KEY_CUSTOM_MODEL, "").orEmpty()
-
-        var preset = ModelPreset.fromStored(rawStoredPreset)
-        var customModel = rawStoredCustom
-
-        // Auto-migrate deprecated gemini-2.5-* saved values to gemini-4-hydrogen
-        val legacyPreset = rawStoredPreset != null && (
-            rawStoredPreset.trim().startsWith("gemini-2.5-", ignoreCase = true) ||
-                rawStoredPreset in setOf("FLASH", "FLASH_LITE", "PRO")
-            )
-        val legacyCustom = rawStoredCustom.trim().startsWith("gemini-2.5-", ignoreCase = true)
-
-        if (legacyPreset || legacyCustom) {
-            val editor = prefs.edit()
-            if (legacyPreset) {
-                preset = ModelPreset.GEMINI_4_HYDROGEN
-                editor.putString(KEY_MODEL_PRESET, ModelPreset.GEMINI_4_HYDROGEN.modelId)
-            }
-            if (legacyCustom) {
-                customModel = ModelPreset.DEFAULT_MODEL_ID
-                editor.putString(KEY_CUSTOM_MODEL, ModelPreset.DEFAULT_MODEL_ID)
-                if (preset == ModelPreset.CUSTOM) {
-                    preset = ModelPreset.GEMINI_4_HYDROGEN
-                    editor.putString(KEY_MODEL_PRESET, ModelPreset.GEMINI_4_HYDROGEN.modelId)
-                }
-            }
-            editor.apply()
-        }
+        val customModel = prefs.getString(KEY_CUSTOM_MODEL, "").orEmpty()
+        val preset = ModelPreset.fromStored(rawStoredPreset)
 
         val translateSfx = prefs.getBoolean(KEY_TRANSLATE_SFX, true)
         val autoRetry = prefs.getBoolean(KEY_AUTO_RETRY_429, true)
@@ -66,6 +40,22 @@ class SettingsRepository(context: Context) {
             translateSfx = translateSfx,
             autoRetryRateLimit = autoRetry
         )
+    }
+
+    fun selectFetchedModel(modelId: String): AppSettings {
+        val cleaned = modelId.trim()
+        val matchingPreset = ModelPreset.entries.firstOrNull {
+            it != ModelPreset.CUSTOM && it.modelId.equals(cleaned, ignoreCase = true)
+        }
+        val editor = prefs.edit()
+        if (matchingPreset != null) {
+            editor.putString(KEY_MODEL_PRESET, matchingPreset.modelId)
+        } else {
+            editor.putString(KEY_MODEL_PRESET, ModelPreset.CUSTOM.modelId)
+            editor.putString(KEY_CUSTOM_MODEL, cleaned)
+        }
+        editor.apply()
+        return loadSettings()
     }
 
     fun addApiKey(rawKey: String, label: String): AppSettings {

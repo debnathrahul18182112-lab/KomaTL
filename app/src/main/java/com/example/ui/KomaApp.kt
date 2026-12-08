@@ -389,6 +389,7 @@ fun KomaApp(
                                     onDeleteApiKey = viewModel::deleteApiKey,
                                     onMoveApiKey = viewModel::moveApiKey,
                                     onSelectModelPreset = viewModel::selectModelPreset,
+                                    onSelectFetchedModel = viewModel::selectFetchedModel,
                                     onCustomModelChange = viewModel::updateCustomModelId,
                                     onTranslateSfxChange = viewModel::setTranslateSfx,
                                     onAutoRetryChange = viewModel::setAutoRetryRateLimit

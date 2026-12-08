@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Visibility
@@ -91,6 +92,9 @@ import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianBorderSubtle
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.translation.DiscoveredModel
+import com.example.translation.GeminiMangaTranslator
+import com.example.translation.ModelDiscoveryResult
 import com.example.update.AppUpdateChecker
 import com.example.update.AppUpdateInfo
 import com.example.update.UpdateCheckResult
@@ -106,6 +110,7 @@ fun SettingsScreen(
     onDeleteApiKey: (id: String) -> Unit,
     onMoveApiKey: (id: String, delta: Int) -> Unit,
     onSelectModelPreset: (ModelPreset) -> Unit,
+    onSelectFetchedModel: (String) -> Unit,
     onCustomModelChange: (String) -> Unit,
     onTranslateSfxChange: (Boolean) -> Unit,
     onAutoRetryChange: (Boolean) -> Unit,
@@ -115,9 +120,14 @@ fun SettingsScreen(
     val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     val updateChecker = remember { AppUpdateChecker() }
+    val translator = remember { GeminiMangaTranslator() }
 
     var showAddKeyDialog by remember { mutableStateOf(false) }
     var modelMenuExpanded by remember { mutableStateOf(false) }
+    var isDetectingModels by remember { mutableStateOf(false) }
+    var discoveredModels by remember { mutableStateOf<List<DiscoveredModel>>(emptyList()) }
+    var modelDiscoveryNote by remember { mutableStateOf<String?>(null) }
+    var modelDiscoveryIsError by remember { mutableStateOf(false) }
     var isCheckingUpdates by remember { mutableStateOf(false) }
     var updateStatusText by remember { mutableStateOf<String?>(null) }
     var updateStatusIsError by remember { mutableStateOf(false) }
@@ -316,11 +326,75 @@ fun SettingsScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    Text(
-                        text = stringResource(R.string.settings_model_label),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_model_label),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        TextButton(
+                            onClick = {
+                                val firstKey = settings.apiKeys.firstOrNull()?.key
+                                if (firstKey.isNullOrBlank()) {
+                                    modelDiscoveryNote = "Add a Gemini API key above first to detect available models."
+                                    modelDiscoveryIsError = true
+                                    return@TextButton
+                                }
+                                if (isDetectingModels) return@TextButton
+                                isDetectingModels = true
+                                modelDiscoveryNote = null
+                                modelDiscoveryIsError = false
+                                scope.launch {
+                                    when (val res = translator.fetchAvailableModels(firstKey)) {
+                                        is ModelDiscoveryResult.Success -> {
+                                            discoveredModels = res.models
+                                            modelDiscoveryNote = "Found ${res.models.size} live models enabled on your API key. Open dropdown to choose."
+                                            modelDiscoveryIsError = false
+                                            modelMenuExpanded = true
+                                        }
+
+                                        is ModelDiscoveryResult.Error -> {
+                                            modelDiscoveryNote = res.message
+                                            modelDiscoveryIsError = true
+                                        }
+                                    }
+                                    isDetectingModels = false
+                                }
+                            },
+                            enabled = !isDetectingModels,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.testTag("settings_detect_models_button")
+                        ) {
+                            if (isDetectingModels) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.settings_detecting_models),
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = stringResource(R.string.settings_detect_models),
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(6.dp))
 
@@ -329,8 +403,13 @@ fun SettingsScreen(
                         onExpandedChange = { modelMenuExpanded = !modelMenuExpanded },
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        val selectedLabel = if (settings.modelPreset == ModelPreset.CUSTOM) {
+                            "${settings.activeModelId} (Custom / Detected)"
+                        } else {
+                            "${settings.modelPreset.title} (${settings.modelPreset.description})"
+                        }
                         OutlinedTextField(
-                            value = "${settings.modelPreset.title} (${settings.modelPreset.description})",
+                            value = selectedLabel,
                             onValueChange = {},
                             readOnly = true,
                             singleLine = true,
@@ -355,6 +434,44 @@ fun SettingsScreen(
                             onDismissRequest = { modelMenuExpanded = false },
                             containerColor = ObsidianSurfaceElevated
                         ) {
+                            if (discoveredModels.isNotEmpty()) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "LIVE MODELS ON YOUR API KEY",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = EmeraldSuccess
+                                        )
+                                    },
+                                    enabled = false,
+                                    onClick = {}
+                                )
+                                discoveredModels.forEach { liveModel ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Column {
+                                                Text(
+                                                    text = liveModel.id,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontFamily = JetBrainsMonoFontFamily,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = liveModel.displayName,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            onSelectFetchedModel(liveModel.id)
+                                            modelMenuExpanded = false
+                                        }
+                                    )
+                                }
+                                HorizontalDivider(color = ObsidianBorder)
+                            }
+
                             ModelPreset.entries.forEach { preset ->
                                 DropdownMenuItem(
                                     text = {
@@ -383,6 +500,15 @@ fun SettingsScreen(
                                 )
                             }
                         }
+                    }
+
+                    modelDiscoveryNote?.let { note ->
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = note,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (modelDiscoveryIsError) CoralError else EmeraldSuccess
+                        )
                     }
 
                     AnimatedVisibility(visible = settings.modelPreset == ModelPreset.CUSTOM) {

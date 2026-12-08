@@ -101,7 +101,9 @@
 
     <string name="settings_translation_section">Translation Preferences</string>
     <string name="settings_model_label">Gemini Model</string>
-    <string name="settings_custom_model_hint">Enter custom model ID (e.g., gemini-4-hydrogen)</string>
+    <string name="settings_detect_models">Detect Models</string>
+    <string name="settings_detecting_models">Detecting…</string>
+    <string name="settings_custom_model_hint">Enter custom model ID (e.g., gemini-3.5-flash-lite)</string>
     <string name="settings_target_language_title">Target Language</string>
     <string name="settings_target_language_value">English (Natural Manga Style)</string>
     <string name="settings_sfx_title">Translate Sound Effects (SFX)</string>
