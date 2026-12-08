@@ -117,7 +117,11 @@
     <string name="settings_update_up_to_date">You\'re on the latest version (v%1$s)</string>
     <string name="settings_update_available_title">Update Available</string>
     <string name="settings_update_version_change">v%1$s → v%2$s</string>
-    <string name="settings_update_download">Download Update</string>
+    <string name="settings_update_download">Update Now</string>
+    <string name="settings_update_downloading">Downloading update…</string>
+    <string name="settings_update_install_now">Install Update</string>
+    <string name="settings_update_allow_install">Allow &amp; Install</string>
+    <string name="settings_update_permission_hint">Enable \"Install unknown apps\" once for KomaTL to complete the in-app update.</string>
     <string name="settings_update_later">Later</string>
 
     <string name="settings_about_section">About</string>

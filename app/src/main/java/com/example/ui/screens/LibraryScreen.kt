@@ -1,6 +1,14 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -33,16 +41,15 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FolderZip
-import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PermMedia
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -64,8 +71,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -83,14 +88,19 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.MangaChapter
+import com.example.ui.theme.AbyssalBackground
+import com.example.ui.theme.AuroraSky
+import com.example.ui.theme.AuroraTeal
 import com.example.ui.theme.CoralError
-import com.example.ui.theme.ElectricIndigo
 import com.example.ui.theme.EmeraldContainer
 import com.example.ui.theme.EmeraldSuccess
-import com.example.ui.theme.ObsidianBackground
-import com.example.ui.theme.ObsidianBorder
-import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.GlassBorderBright
+import com.example.ui.theme.GlassBorderSoft
+import com.example.ui.theme.GlassCard
+import com.example.ui.theme.GlassSurface
+import com.example.ui.theme.GlassSurfaceElevated
+import com.example.ui.theme.GlassSurfaceHighest
+import com.example.ui.theme.glassBorderBrush
 import java.io.File
 
 @Composable
@@ -104,6 +114,7 @@ fun LibraryScreen(
     onOpenImportSheet: () -> Unit,
     onOpenReader: (MangaChapter) -> Unit,
     onTranslateChapter: (MangaChapter) -> Unit,
+    onExportChapter: (MangaChapter) -> Unit,
     onDeleteChapter: (MangaChapter) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -113,20 +124,12 @@ fun LibraryScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .drawBehind {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            ElectricIndigo.copy(alpha = 0.12f),
-                            Color.Transparent
-                        ),
-                        center = Offset(size.width * 0.85f, 0f),
-                        radius = size.width * 0.75f
-                    ),
-                    radius = size.width * 0.75f,
-                    center = Offset(size.width * 0.85f, 0f)
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
                 )
-            }
+            )
     ) {
         // Header Row
         Row(
@@ -142,7 +145,9 @@ fun LibraryScreen(
                         modifier = Modifier
                             .size(10.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary)
+                            .background(
+                                Brush.linearGradient(listOf(AuroraTeal, AuroraSky))
+                            )
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
@@ -164,23 +169,34 @@ fun LibraryScreen(
             }
 
             if (totalChapterCount > 0) {
-                IconButton(
-                    onClick = {
-                        searchExpanded = !searchExpanded
-                        if (!searchExpanded) onSearchQueryChange("")
-                    },
-                    modifier = Modifier.testTag("library_search_toggle")
+                Surface(
+                    shape = CircleShape,
+                    color = GlassSurface,
+                    border = BorderStroke(1.dp, glassBorderBrush()),
+                    modifier = Modifier.size(44.dp)
                 ) {
-                    Icon(
-                        imageVector = if (searchExpanded) Icons.Default.Close else Icons.Default.Search,
-                        contentDescription = stringResource(R.string.library_search_hint),
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
+                    IconButton(
+                        onClick = {
+                            searchExpanded = !searchExpanded
+                            if (!searchExpanded) onSearchQueryChange("")
+                        },
+                        modifier = Modifier.testTag("library_search_toggle")
+                    ) {
+                        Icon(
+                            imageVector = if (searchExpanded) Icons.Default.Close else Icons.Default.Search,
+                            contentDescription = stringResource(R.string.library_search_hint),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
         }
 
-        AnimatedVisibility(visible = searchExpanded && totalChapterCount > 0) {
+        AnimatedVisibility(
+            visible = searchExpanded && totalChapterCount > 0,
+            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut()
+        ) {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchQueryChange,
@@ -199,7 +215,7 @@ fun LibraryScreen(
                     Icon(
                         imageVector = Icons.Default.Search,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = MaterialTheme.colorScheme.primary
                     )
                 },
                 trailingIcon = {
@@ -213,12 +229,12 @@ fun LibraryScreen(
                     }
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                    focusedContainerColor = MaterialTheme.colorScheme.surface,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                    unfocusedBorderColor = GlassBorderBright,
+                    focusedContainerColor = GlassSurfaceElevated,
+                    unfocusedContainerColor = GlassSurface
                 )
             )
         }
@@ -251,7 +267,7 @@ fun LibraryScreen(
                     start = 16.dp,
                     end = 16.dp,
                     top = 4.dp,
-                    bottom = 104.dp
+                    bottom = 112.dp
                 ),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -269,6 +285,7 @@ fun LibraryScreen(
                         isTranslating = chapter.id == activeTranslatingChapterId,
                         onOpenReader = { onOpenReader(chapter) },
                         onTranslateClick = { onTranslateChapter(chapter) },
+                        onExportClick = { onExportChapter(chapter) },
                         onDeleteClick = { chapterPendingDelete = chapter }
                     )
                 }
@@ -279,9 +296,10 @@ fun LibraryScreen(
     chapterPendingDelete?.let { chapter ->
         AlertDialog(
             onDismissRequest = { chapterPendingDelete = null },
-            containerColor = ObsidianSurfaceElevated,
+            containerColor = GlassSurfaceHighest,
             titleContentColor = MaterialTheme.colorScheme.onSurface,
             textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            shape = RoundedCornerShape(24.dp),
             title = {
                 Text(
                     text = stringResource(R.string.library_delete_title),
@@ -304,6 +322,7 @@ fun LibraryScreen(
                         containerColor = CoralError,
                         contentColor = Color.White
                     ),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.testTag("confirm_delete_chapter_button")
                 ) {
                     Text(stringResource(R.string.library_delete_confirm))
@@ -326,30 +345,24 @@ private fun LibraryEmptyState(
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
-            .padding(bottom = 104.dp),
+            .padding(bottom = 112.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Spacer(modifier = Modifier.height(12.dp))
-        Card(
-            modifier = Modifier
-                .widthIn(max = 460.dp)
-                .fillMaxWidth(),
-            shape = RoundedCornerShape(22.dp),
-            colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-            border = BorderStroke(1.dp, ObsidianBorder)
+        GlassCard(
+            modifier = Modifier.widthIn(max = 460.dp),
+            shape = RoundedCornerShape(26.dp),
+            contentPadding = 20.dp
         ) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(4f / 3f)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(ObsidianBackground)
-                        .border(1.dp, ObsidianBorder.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(AbyssalBackground)
+                        .border(1.dp, glassBorderBrush(), RoundedCornerShape(18.dp))
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.img_empty_library_1796767642786),
@@ -364,7 +377,7 @@ private fun LibraryEmptyState(
                                 Brush.verticalGradient(
                                     colors = listOf(
                                         Color.Transparent,
-                                        ObsidianSurface.copy(alpha = 0.55f)
+                                        AbyssalBackground.copy(alpha = 0.65f)
                                     )
                                 )
                             )
@@ -397,9 +410,9 @@ private fun LibraryEmptyState(
                 ) {
                     listOf("CBZ", "ZIP", "CBR", "RAR", "PDF", "IMG").forEach { tag ->
                         Surface(
-                            color = ObsidianSurfaceElevated,
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, ObsidianBorder)
+                            color = GlassSurfaceElevated,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, GlassBorderSoft)
                         ) {
                             Text(
                                 text = tag,
@@ -419,7 +432,7 @@ private fun LibraryEmptyState(
                         .fillMaxWidth()
                         .height(52.dp)
                         .testTag("empty_state_import_button"),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary
@@ -433,7 +446,8 @@ private fun LibraryEmptyState(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = stringResource(R.string.library_empty_cta),
-                        style = MaterialTheme.typography.labelLarge
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
@@ -448,196 +462,218 @@ private fun ChapterGridCard(
     isTranslating: Boolean,
     onOpenReader: () -> Unit,
     onTranslateClick: () -> Unit,
+    onExportClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
     val context = LocalContext.current
     val isFullyTranslated = chapter.totalPages > 0 && chapter.translatedPages >= chapter.totalPages
+    val animatedProgress by animateFloatAsState(
+        targetValue = chapter.progressFraction,
+        animationSpec = spring(stiffness = Spring.StiffnessLow),
+        label = "ChapterProgress_${chapter.id}"
+    )
 
-    Card(
+    val cardShape = RoundedCornerShape(20.dp)
+    val accentColor = when {
+        isTranslating -> AuroraTeal
+        isQueued -> AuroraSky
+        else -> null
+    }
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(cardShape)
+            .background(GlassSurface)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.08f), Color.Transparent)
+                )
+            )
+            .border(
+                BorderStroke(
+                    width = if (isTranslating || isQueued) 1.5.dp else 1.dp,
+                    brush = glassBorderBrush(accentColor)
+                ),
+                cardShape
+            )
             .clickable(onClick = onOpenReader)
-            .testTag("chapter_card_${chapter.id}"),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(
-            width = if (isTranslating || isQueued) 1.5.dp else 1.dp,
-            color = when {
-                isTranslating -> MaterialTheme.colorScheme.primary
-                isQueued -> MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
-                else -> MaterialTheme.colorScheme.outline
-            }
-        )
+            .testTag("chapter_card_${chapter.id}")
     ) {
-        Column {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.72f)
+                .background(GlassSurfaceElevated)
+        ) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(File(chapter.coverPath))
+                    .crossfade(true)
+                    .build(),
+                contentDescription = stringResource(R.string.cd_chapter_cover),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(0.72f)
-                    .background(ObsidianSurfaceElevated)
-            ) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(File(chapter.coverPath))
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = stringResource(R.string.cd_chapter_cover),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-
-                // Top and bottom legibility scrims
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0.0f to Color.Black.copy(alpha = 0.45f),
-                                0.30f to Color.Transparent,
-                                0.65f to Color.Transparent,
-                                1.0f to Color.Black.copy(alpha = 0.82f)
-                            )
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Black.copy(alpha = 0.42f),
+                            0.30f to Color.Transparent,
+                            0.65f to Color.Transparent,
+                            1.0f to AbyssalBackground.copy(alpha = 0.85f)
                         )
-                )
+                    )
+            )
 
-                // Source format badge (top-left)
+            // Source format glass chip
+            Surface(
+                color = AbyssalBackground.copy(alpha = 0.68f),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, GlassBorderBright),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp)
+            ) {
+                Text(
+                    text = chapter.sourceType.badgeLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                )
+            }
+
+            // Delete icon button (48dp accessible hit target)
+            IconButton(
+                onClick = onDeleteClick,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(48.dp)
+                    .testTag("delete_chapter_${chapter.id}")
+            ) {
                 Surface(
-                    color = ObsidianBackground.copy(alpha = 0.82f),
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, ObsidianBorder),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(8.dp)
+                    color = AbyssalBackground.copy(alpha = 0.68f),
+                    border = BorderStroke(1.dp, GlassBorderSoft),
+                    shape = CircleShape,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = stringResource(R.string.cd_delete_chapter),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            // Page count & Queued badges
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = AbyssalBackground.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, GlassBorderSoft),
+                    shape = RoundedCornerShape(10.dp)
                 ) {
                     Text(
-                        text = chapter.sourceType.badgeLabel,
+                        text = stringResource(R.string.library_pages_badge, chapter.totalPages),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                     )
                 }
 
-                // Delete icon button (top-right, 48dp accessible hit target)
-                IconButton(
-                    onClick = onDeleteClick,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(48.dp)
-                        .testTag("delete_chapter_${chapter.id}")
-                ) {
+                if (isQueued) {
                     Surface(
-                        color = ObsidianBackground.copy(alpha = 0.78f),
-                        shape = CircleShape,
-                        modifier = Modifier.size(32.dp)
+                        color = AuroraTeal,
+                        shape = RoundedCornerShape(10.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                        ) {
                             Icon(
-                                imageVector = Icons.Default.DeleteOutline,
-                                contentDescription = stringResource(R.string.cd_delete_chapter),
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(18.dp)
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = stringResource(R.string.library_queued_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
                 }
-
-                // Page count & Queued badges (bottom overlay)
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        color = ObsidianBackground.copy(alpha = 0.85f),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.library_pages_badge, chapter.totalPages),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                        )
-                    }
-
-                    if (isQueued) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primary,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(11.dp)
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text(
-                                    text = stringResource(R.string.library_queued_badge),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White
-                                )
-                            }
-                        }
-                    }
-                }
             }
+        }
 
-            Column(
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Text(
+                text = chapter.title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                minLines = 2
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            LinearProgressIndicator(
+                progress = { animatedProgress },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(4.dp)),
+                color = if (isFullyTranslated) EmeraldSuccess else MaterialTheme.colorScheme.primary,
+                trackColor = GlassSurfaceElevated,
+                strokeCap = StrokeCap.Round
+            )
+
+            Spacer(modifier = Modifier.height(5.dp))
+
+            Text(
+                text = stringResource(
+                    R.string.library_progress_label,
+                    chapter.translatedPages,
+                    chapter.totalPages
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isFullyTranslated) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = chapter.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    minLines = 2
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                LinearProgressIndicator(
-                    progress = { chapter.progressFraction },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(4.dp)),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = ObsidianSurfaceElevated,
-                    strokeCap = StrokeCap.Round
-                )
-
-                Spacer(modifier = Modifier.height(5.dp))
-
-                Text(
-                    text = stringResource(
-                        R.string.library_progress_label,
-                        chapter.translatedPages,
-                        chapter.totalPages
-                    ),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isFullyTranslated) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
                 Button(
                     onClick = onTranslateClick,
                     enabled = !isTranslating && !isFullyTranslated,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = when {
                             isFullyTranslated -> EmeraldContainer
@@ -647,7 +683,7 @@ private fun ChapterGridCard(
                         contentColor = when {
                             isFullyTranslated -> EmeraldSuccess
                             isQueued -> MaterialTheme.colorScheme.onPrimaryContainer
-                            else -> Color.White
+                            else -> MaterialTheme.colorScheme.onPrimary
                         },
                         disabledContainerColor = if (isFullyTranslated) {
                             EmeraldContainer
@@ -661,7 +697,7 @@ private fun ChapterGridCard(
                         }
                     ),
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .weight(1f)
                         .height(36.dp)
                         .testTag("translate_chapter_${chapter.id}")
                 ) {
@@ -678,7 +714,7 @@ private fun ChapterGridCard(
                             modifier = Modifier.size(15.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = when {
                             isTranslating -> stringResource(R.string.library_action_translating)
@@ -687,8 +723,29 @@ private fun ChapterGridCard(
                             else -> stringResource(R.string.library_action_translate)
                         },
                         style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                }
+
+                Surface(
+                    onClick = onExportClick,
+                    shape = RoundedCornerShape(12.dp),
+                    color = GlassSurfaceElevated,
+                    border = BorderStroke(1.dp, glassBorderBrush()),
+                    modifier = Modifier
+                        .size(36.dp)
+                        .testTag("export_chapter_${chapter.id}")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.FileDownload,
+                            contentDescription = "Export chapter",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }
@@ -708,9 +765,9 @@ fun ImportMangaBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = ObsidianSurface,
+        containerColor = GlassSurfaceHighest,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
         Column(
             modifier = Modifier
@@ -792,9 +849,9 @@ private fun ImportOptionTile(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = ObsidianSurfaceElevated,
-        border = BorderStroke(1.dp, ObsidianBorder),
+        shape = RoundedCornerShape(18.dp),
+        color = GlassSurface,
+        border = BorderStroke(1.dp, glassBorderBrush()),
         modifier = Modifier
             .fillMaxWidth()
             .testTag(testTag)
@@ -807,7 +864,8 @@ private fun ImportOptionTile(
         ) {
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,
-                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, AuroraTeal.copy(alpha = 0.35f)),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.size(48.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {

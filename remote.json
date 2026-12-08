@@ -1,6 +1,7 @@
 {
-  "latestVersion": "1.1.0",
-  "latestVersionCode": 2,
-  "releaseNotes": "- Upgraded manga typesetting with bold ALL-CAPS Comic Neue dialogue & Bangers SFX\n- Added border-respecting flood-fill cleaner that preserves pink, blue, cream, white, and dark bubble colors\n- Eliminated mid-word line breaks for clean full-word manga dialogue\n- Added live Detect Models button in Settings to fetch models enabled on your Gemini API key\n- Improved Gemini 3.5/3.8/4 compatibility with anime-safe safety settings and thinking-part filtering",
-  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/latest"
+  "latestVersion": "1.2.0",
+  "latestVersionCode": 3,
+  "releaseNotes": "- Direct in-app APK updater: download and install new releases right inside KomaTL without opening Chrome or GitHub\n- Multi-format chapter exporter: export translated manga as PDF, CBZ, ZIP, or individual JPG, PNG & WebP gallery images\n- Aurora Glass UI overhaul: translucent frosted-glass cards, floating pill navigation bar, smooth spring animations, and Midnight Teal & Sky palette\n- Smart 503 high-demand auto-retry with seamless fallback to gemini-3.5-flash-lite so gemini-4-hydrogen & gemini-3.8-flash never stall your queue\n- Upgraded bubble cleaner for gutter-touching bubbles and higher 1800px scan resolution so zero Japanese characters remain",
+  "apkUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.2.0/KomaTL-v1.2.0.apk",
+  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.2.0/KomaTL-v1.2.0.apk"
 }

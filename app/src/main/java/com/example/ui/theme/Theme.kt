@@ -8,44 +8,44 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-private val KomaObsidianColorScheme = darkColorScheme(
-    primary = ElectricIndigo,
-    onPrimary = Color.White,
-    primaryContainer = ElectricIndigoContainer,
-    onPrimaryContainer = OnElectricIndigoContainer,
-    secondary = CyanSpark,
-    onSecondary = Color(0xFF061621),
-    secondaryContainer = CyanSparkContainer,
+private val KomaAuroraGlassColorScheme = darkColorScheme(
+    primary = AuroraTeal,
+    onPrimary = Color(0xFF03221F),
+    primaryContainer = AuroraTealContainer,
+    onPrimaryContainer = OnAuroraTealContainer,
+    secondary = AuroraSky,
+    onSecondary = Color(0xFF051C2B),
+    secondaryContainer = AuroraSkyContainer,
     onSecondaryContainer = Color(0xFFBAE6FD),
-    tertiary = EmeraldSuccess,
-    onTertiary = Color(0xFF052010),
-    tertiaryContainer = EmeraldContainer,
-    onTertiaryContainer = Color(0xFFA7F3D0),
-    background = ObsidianBackground,
+    tertiary = AuroraRose,
+    onTertiary = Color(0xFF2B081B),
+    tertiaryContainer = AuroraRoseContainer,
+    onTertiaryContainer = Color(0xFFFBCFE8),
+    background = AbyssalBackground,
     onBackground = InkPrimary,
-    surface = ObsidianSurface,
+    surface = GlassSurface,
     onSurface = InkPrimary,
-    surfaceVariant = ObsidianSurfaceElevated,
+    surfaceVariant = GlassSurfaceElevated,
     onSurfaceVariant = InkSecondary,
-    surfaceContainerLowest = ObsidianBackground,
-    surfaceContainerLow = Color(0xFF13151C),
-    surfaceContainer = ObsidianSurface,
-    surfaceContainerHigh = ObsidianSurfaceElevated,
-    surfaceContainerHighest = ObsidianSurfaceHighest,
-    outline = ObsidianBorder,
-    outlineVariant = ObsidianBorderSubtle,
+    surfaceContainerLowest = AbyssalBackground,
+    surfaceContainerLow = AbyssalDeep,
+    surfaceContainer = GlassSurface,
+    surfaceContainerHigh = GlassSurfaceElevated,
+    surfaceContainerHighest = GlassSurfaceHighest,
+    outline = GlassBorderBright,
+    outlineVariant = GlassBorderSoft,
     error = CoralError,
-    onError = Color.White,
+    onError = Color(0xFF2C0610),
     errorContainer = CoralErrorContainer,
-    onErrorContainer = Color(0xFFFCA5A5)
+    onErrorContainer = Color(0xFFFFD1D9)
 )
 
 val KomaShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(18.dp),
-    extraLarge = RoundedCornerShape(24.dp)
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(22.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 @Composable
@@ -53,7 +53,7 @@ fun KomaTLTheme(
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
-        colorScheme = KomaObsidianColorScheme,
+        colorScheme = KomaAuroraGlassColorScheme,
         typography = KomaTypography,
         shapes = KomaShapes,
         content = content

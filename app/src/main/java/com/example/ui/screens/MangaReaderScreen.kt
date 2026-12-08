@@ -32,7 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -70,11 +70,14 @@ import coil.request.ImageRequest
 import com.example.R
 import com.example.data.MangaChapter
 import com.example.data.MangaPageItem
+import com.example.ui.theme.AbyssalBackground
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.EmeraldSuccess
-import com.example.ui.theme.ObsidianBorder
-import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.GlassBorderBright
+import com.example.ui.theme.GlassNavSurface
+import com.example.ui.theme.GlassSurfaceElevated
+import com.example.ui.theme.GlassSurfaceHighest
+import com.example.ui.theme.glassBorderBrush
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -85,10 +88,10 @@ fun MangaReaderScreen(
     pages: List<MangaPageItem>,
     revision: Long,
     retranslatingPageIndex: Int?,
-    isExportingCbz: Boolean,
+    isExporting: Boolean,
     onBack: () -> Unit,
     onRetranslatePage: (pageIndex: Int) -> Unit,
-    onExportCbz: () -> Unit,
+    onOpenExportOptions: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
@@ -113,7 +116,7 @@ fun MangaReaderScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF090A0D))
+            .background(AbyssalBackground)
             .testTag("manga_reader_screen")
     ) {
         if (pages.isEmpty()) {
@@ -161,7 +164,6 @@ fun MangaReaderScreen(
             }
         }
 
-        // Instant comparison indicator pill while pressing & holding or in Original view
         val isComparingOriginal = holdingOriginalPage != null || globalShowOriginal
         AnimatedVisibility(
             visible = isComparingOriginal,
@@ -170,12 +172,12 @@ fun MangaReaderScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(top = if (showOverlayBars) 74.dp else 14.dp)
+                .padding(top = if (showOverlayBars) 80.dp else 14.dp)
         ) {
             Surface(
-                color = ObsidianSurfaceElevated.copy(alpha = 0.94f),
+                color = GlassSurfaceHighest,
                 shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.7f))
+                border = BorderStroke(1.dp, AmberWarning.copy(alpha = 0.72f))
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -200,23 +202,26 @@ fun MangaReaderScreen(
             }
         }
 
-        // Floating Top Bar
+        // Translucent Floating Top Glass Bar
         AnimatedVisibility(
             visible = showOverlayBars,
             enter = slideInVertically { -it } + fadeIn(),
             exit = slideOutVertically { -it } + fadeOut(),
-            modifier = Modifier.align(Alignment.TopCenter)
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             Surface(
-                color = ObsidianSurface.copy(alpha = 0.94f),
-                border = BorderStroke(1.dp, ObsidianBorder.copy(alpha = 0.7f)),
+                color = GlassNavSurface,
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, glassBorderBrush()),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.statusBars)
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
@@ -251,18 +256,17 @@ fun MangaReaderScreen(
                         )
                     }
 
-                    // Original / English Eye Toggle
                     Surface(
                         onClick = { globalShowOriginal = !globalShowOriginal },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = if (globalShowOriginal) {
-                            AmberWarning.copy(alpha = 0.2f)
+                            AmberWarning.copy(alpha = 0.22f)
                         } else {
-                            ObsidianSurfaceElevated
+                            GlassSurfaceElevated
                         },
                         border = BorderStroke(
                             1.dp,
-                            if (globalShowOriginal) AmberWarning else ObsidianBorder
+                            if (globalShowOriginal) AmberWarning else GlassBorderBright
                         ),
                         modifier = Modifier.testTag("reader_toggle_original_button")
                     ) {
@@ -293,15 +297,14 @@ fun MangaReaderScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
 
-                    // Export .cbz Action
                     IconButton(
-                        onClick = onExportCbz,
-                        enabled = !isExportingCbz && pages.isNotEmpty(),
+                        onClick = onOpenExportOptions,
+                        enabled = !isExporting && pages.isNotEmpty(),
                         modifier = Modifier.testTag("reader_export_cbz_button")
                     ) {
-                        if (isExportingCbz) {
+                        if (isExporting) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
                                 strokeWidth = 2.dp,
@@ -309,7 +312,7 @@ fun MangaReaderScreen(
                             )
                         } else {
                             Icon(
-                                imageVector = Icons.Default.Archive,
+                                imageVector = Icons.Default.FileDownload,
                                 contentDescription = stringResource(R.string.reader_export_cbz),
                                 tint = MaterialTheme.colorScheme.primary
                             )
@@ -319,22 +322,25 @@ fun MangaReaderScreen(
             }
         }
 
-        // Floating Bottom Bar
+        // Translucent Floating Bottom Glass Dock
         AnimatedVisibility(
             visible = showOverlayBars && pages.isNotEmpty(),
             enter = slideInVertically { it } + fadeIn(),
             exit = slideOutVertically { it } + fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter)
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             Surface(
-                color = ObsidianSurface.copy(alpha = 0.95f),
-                border = BorderStroke(1.dp, ObsidianBorder.copy(alpha = 0.7f)),
+                color = GlassNavSurface,
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, glassBorderBrush()),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.navigationBars)
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
                     if (pages.size > 1) {
@@ -349,7 +355,7 @@ fun MangaReaderScreen(
                             colors = SliderDefaults.colors(
                                 thumbColor = MaterialTheme.colorScheme.primary,
                                 activeTrackColor = MaterialTheme.colorScheme.primary,
-                                inactiveTrackColor = ObsidianSurfaceElevated
+                                inactiveTrackColor = GlassSurfaceElevated
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -378,11 +384,11 @@ fun MangaReaderScreen(
                             val pageTranslated = currentPageItem?.isTranslated == true
                             Surface(
                                 color = if (pageTranslated) {
-                                    EmeraldSuccess.copy(alpha = 0.16f)
+                                    EmeraldSuccess.copy(alpha = 0.20f)
                                 } else {
-                                    ObsidianSurfaceElevated
+                                    GlassSurfaceElevated
                                 },
-                                shape = RoundedCornerShape(6.dp)
+                                shape = RoundedCornerShape(8.dp)
                             ) {
                                 Text(
                                     text = if (pageTranslated) {
@@ -401,10 +407,10 @@ fun MangaReaderScreen(
                             onClick = { onRetranslatePage(currentPageIndex) },
                             enabled = !isAnyPageRetranslating,
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = Color.White
+                                contentColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             modifier = Modifier.testTag("reader_retranslate_page_button")
                         ) {
@@ -412,7 +418,7 @@ fun MangaReaderScreen(
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
-                                    color = Color.White
+                                    color = MaterialTheme.colorScheme.onPrimary
                                 )
                             } else {
                                 Icon(
@@ -429,7 +435,7 @@ fun MangaReaderScreen(
                                     stringResource(R.string.reader_retranslate_page)
                                 },
                                 style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
@@ -496,9 +502,9 @@ private fun ReaderPageRow(
                 contentAlignment = Alignment.Center
             ) {
                 Surface(
-                    color = ObsidianSurfaceElevated,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, ObsidianBorder)
+                    color = GlassSurfaceHighest,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, glassBorderBrush())
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

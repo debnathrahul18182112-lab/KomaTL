@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AppSettings
 import com.example.data.ChapterExporter
 import com.example.data.ChapterRepository
+import com.example.data.ExportFormat
+import com.example.data.ExportProgress
 import com.example.data.ExportResult
 import com.example.data.ImportProgress
 import com.example.data.ImportResult
@@ -33,9 +35,10 @@ data class KomaUiState(
     val settings: AppSettings = AppSettings(),
     val queueEngine: QueueEngineState = QueueEngineState(),
     val importProgress: ImportProgress? = null,
+    val exportProgress: ExportProgress? = null,
     val activeReaderChapterId: String? = null,
     val readerPages: List<MangaPageItem> = emptyList(),
-    val isExportingCbz: Boolean = false,
+    val isExporting: Boolean = false,
     val searchQuery: String = "",
     val isLoaded: Boolean = false
 ) {
@@ -190,24 +193,51 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun exportChapterToCbz(chapter: MangaChapter, outputUri: Uri) {
-        if (_uiState.value.isExportingCbz) return
+    fun exportChapterToDocument(chapter: MangaChapter, format: ExportFormat, outputUri: Uri) {
+        if (_uiState.value.isExporting) return
         viewModelScope.launch {
-            _uiState.update { it.copy(isExportingCbz = true) }
-            val result = chapterExporter.exportChapterToCbz(chapter, outputUri)
-            _uiState.update { it.copy(isExportingCbz = false) }
-            when (result) {
-                is ExportResult.Success -> {
-                    _events.emit(
-                        KomaUiEvent.ShowSnackbar(
-                            "Exported .cbz (${result.translatedPackaged}/${result.totalPackaged} translated pages)"
-                        )
-                    )
-                }
+            _uiState.update {
+                it.copy(
+                    isExporting = true,
+                    exportProgress = ExportProgress("Preparing ${format.badge} export…")
+                )
+            }
+            val result = chapterExporter.exportToDocumentUri(chapter, format, outputUri) { progress ->
+                _uiState.update { it.copy(exportProgress = progress) }
+            }
+            handleExportResult(result)
+        }
+    }
 
-                is ExportResult.Error -> {
-                    _events.emit(KomaUiEvent.ShowSnackbar(result.message))
-                }
+    fun exportChapterToGallery(chapter: MangaChapter, format: ExportFormat) {
+        if (_uiState.value.isExporting) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isExporting = true,
+                    exportProgress = ExportProgress("Saving ${format.badge} images to Gallery…")
+                )
+            }
+            val result = chapterExporter.exportToGallery(chapter, format) { progress ->
+                _uiState.update { it.copy(exportProgress = progress) }
+            }
+            handleExportResult(result)
+        }
+    }
+
+    private suspend fun handleExportResult(result: ExportResult) {
+        _uiState.update { it.copy(isExporting = false, exportProgress = null) }
+        when (result) {
+            is ExportResult.Success -> {
+                _events.emit(
+                    KomaUiEvent.ShowSnackbar(
+                        "${result.destinationHint} (${result.translatedPackaged}/${result.totalPackaged} translated pages)"
+                    )
+                )
+            }
+
+            is ExportResult.Error -> {
+                _events.emit(KomaUiEvent.ShowSnackbar(result.message))
             }
         }
     }

@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -36,8 +40,6 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,13 +70,16 @@ import com.example.data.MangaChapter
 import com.example.translation.QueueEngineState
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberWarning
+import com.example.ui.theme.AuroraTeal
 import com.example.ui.theme.CoralError
 import com.example.ui.theme.CoralErrorContainer
 import com.example.ui.theme.EmeraldContainer
 import com.example.ui.theme.EmeraldSuccess
-import com.example.ui.theme.ObsidianBorder
-import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.GlassBorderBright
+import com.example.ui.theme.GlassCard
+import com.example.ui.theme.GlassSurface
+import com.example.ui.theme.GlassSurfaceElevated
+import com.example.ui.theme.glassBorderBrush
 import java.io.File
 
 @Composable
@@ -103,7 +109,7 @@ fun QueueScreen(
                 .widthIn(max = 720.dp)
                 .fillMaxSize()
                 .testTag("queue_screen_list"),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 112.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item(key = "queue_header") {
@@ -129,12 +135,11 @@ fun QueueScreen(
                 )
             }
 
-            // Live Error Banner (if engine encountered an error other than missing keys)
             val engineError = queueEngine.lastError
             if (!engineError.isNullOrBlank() && !queueEngine.isMissingApiKey) {
                 item(key = "engine_error_banner") {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(18.dp),
                         color = CoralErrorContainer,
                         border = BorderStroke(1.dp, CoralError.copy(alpha = 0.55f)),
                         modifier = Modifier
@@ -163,7 +168,6 @@ fun QueueScreen(
                 }
             }
 
-            // Live Translation Engine Control & Progress Card
             if (queueEngine.isRunning || queueEngine.isPaused || queuedChapters.isNotEmpty()) {
                 item(key = "live_engine_card") {
                     LiveTranslationControlCard(
@@ -221,22 +225,18 @@ fun QueueScreen(
 
             if (queuedChapters.isEmpty()) {
                 item(key = "queue_empty_card") {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-                        border = BorderStroke(1.dp, ObsidianBorder)
+                    GlassCard(
+                        shape = RoundedCornerShape(20.dp),
+                        contentPadding = 24.dp
                     ) {
                         Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(24.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Icon(
                                 imageVector = Icons.Default.QueuePlayNext,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(34.dp)
                             )
                             Spacer(modifier = Modifier.height(10.dp))
@@ -285,17 +285,11 @@ fun QueueScreen(
 
             if (allChapters.isEmpty()) {
                 item(key = "no_library_chapters") {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = ObsidianSurface,
-                        border = BorderStroke(1.dp, ObsidianBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    GlassCard(shape = RoundedCornerShape(18.dp), contentPadding = 16.dp) {
                         Text(
                             text = stringResource(R.string.queue_no_library_hint),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(16.dp)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -311,10 +305,6 @@ fun QueueScreen(
                     )
                 }
             }
-
-            item(key = "bottom_spacer") {
-                Spacer(modifier = Modifier.height(24.dp))
-            }
         }
     }
 }
@@ -328,31 +318,28 @@ private fun LiveTranslationControlCard(
     onPause: () -> Unit,
     onCancel: () -> Unit
 ) {
-    val progress = if (queueEngine.totalPages > 0) {
+    val rawProgress = if (queueEngine.totalPages > 0) {
         (queueEngine.currentPage.toFloat() / queueEngine.totalPages.toFloat()).coerceIn(0f, 1f)
     } else {
         0f
     }
+    val progress by animateFloatAsState(
+        targetValue = rawProgress,
+        animationSpec = spring(stiffness = Spring.StiffnessLow),
+        label = "QueueEngineProgress"
+    )
 
-    Card(
+    GlassCard(
         modifier = Modifier
-            .fillMaxWidth()
+            .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
             .testTag("queue_live_engine_card"),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (queueEngine.isRunning) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                ObsidianBorder
-            }
-        )
+        shape = RoundedCornerShape(22.dp),
+        accentBorderColor = if (queueEngine.isRunning) AuroraTeal else null,
+        borderWidth = if (queueEngine.isRunning) 1.5.dp else 1.dp,
+        contentPadding = 18.dp
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -385,7 +372,7 @@ private fun LiveTranslationControlCard(
                 if (queueEngine.totalKeys > 0 && queueEngine.activeKeyIndex > 0) {
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(10.dp)
                     ) {
                         Text(
                             text = stringResource(
@@ -417,7 +404,7 @@ private fun LiveTranslationControlCard(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "${(progress * 100).toInt()}%",
+                            text = "${(rawProgress * 100).toInt()}%",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -429,7 +416,7 @@ private fun LiveTranslationControlCard(
                             .height(7.dp)
                             .clip(RoundedCornerShape(4.dp)),
                         color = MaterialTheme.colorScheme.primary,
-                        trackColor = ObsidianSurfaceElevated,
+                        trackColor = GlassSurfaceElevated,
                         strokeCap = StrokeCap.Round
                     )
                 }
@@ -450,9 +437,9 @@ private fun LiveTranslationControlCard(
                 if (queueEngine.isRunning) {
                     Button(
                         onClick = onPause,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = ObsidianSurfaceElevated,
+                            containerColor = GlassSurfaceElevated,
                             contentColor = MaterialTheme.colorScheme.onSurface
                         ),
                         modifier = Modifier
@@ -470,7 +457,7 @@ private fun LiveTranslationControlCard(
 
                     OutlinedButton(
                         onClick = onCancel,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.dp, CoralError.copy(alpha = 0.65f)),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = CoralError),
                         modifier = Modifier
@@ -489,10 +476,10 @@ private fun LiveTranslationControlCard(
                     Button(
                         onClick = onStartOrResume,
                         enabled = hasQueuedChapters && apiKeyCount > 0,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = Color.White
+                            contentColor = MaterialTheme.colorScheme.onPrimary
                         ),
                         modifier = Modifier
                             .weight(1f)
@@ -510,15 +497,15 @@ private fun LiveTranslationControlCard(
                             } else {
                                 stringResource(R.string.queue_start)
                             },
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.Bold
                         )
                     }
 
                     if (queueEngine.isPaused) {
                         OutlinedButton(
                             onClick = onCancel,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, ObsidianBorder),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, GlassBorderBright),
                             modifier = Modifier.testTag("queue_cancel_paused_button")
                         ) {
                             Text(stringResource(R.string.queue_cancel))
@@ -540,9 +527,9 @@ private fun ApiKeyStatusBanner(
     val accentColor = if (hasKeys) EmeraldSuccess else AmberWarning
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         color = containerColor,
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.4f)),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.42f)),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("queue_api_key_banner")
@@ -554,7 +541,7 @@ private fun ApiKeyStatusBanner(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
-                color = accentColor.copy(alpha = 0.18f),
+                color = accentColor.copy(alpha = 0.20f),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.size(40.dp)
             ) {
@@ -595,10 +582,10 @@ private fun ApiKeyStatusBanner(
             Button(
                 onClick = onConfigureClick,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = accentColor,
-                    contentColor = Color(0xFF0A0D10)
+                    contentColor = Color(0xFF041A15)
                 ),
                 modifier = Modifier.testTag("queue_configure_keys_button")
             ) {
@@ -624,25 +611,15 @@ private fun QueuedChapterItemCard(
     onRemove: () -> Unit
 ) {
     val context = LocalContext.current
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("queued_item_${chapter.id}"),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-        border = BorderStroke(
-            width = if (isActivelyTranslating) 1.5.dp else 1.dp,
-            color = if (isActivelyTranslating) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                ObsidianBorder
-            }
-        )
+    GlassCard(
+        modifier = Modifier.testTag("queued_item_${chapter.id}"),
+        shape = RoundedCornerShape(20.dp),
+        accentBorderColor = if (isActivelyTranslating) AuroraTeal else null,
+        borderWidth = if (isActivelyTranslating) 1.5.dp else 1.dp,
+        contentPadding = 12.dp
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
@@ -670,8 +647,8 @@ private fun QueuedChapterItemCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(width = 44.dp, height = 60.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(ObsidianSurfaceElevated)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(GlassSurfaceElevated)
             )
 
             Spacer(modifier = Modifier.width(12.dp))
@@ -695,9 +672,9 @@ private fun QueuedChapterItemCard(
                     color = if (isActivelyTranslating) {
                         MaterialTheme.colorScheme.primaryContainer
                     } else {
-                        ObsidianSurfaceElevated
+                        GlassSurfaceElevated
                     },
-                    shape = RoundedCornerShape(6.dp)
+                    shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
                         text = if (isActivelyTranslating) {
@@ -765,15 +742,15 @@ private fun LibraryQueuePickerRow(
 ) {
     val context = LocalContext.current
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (isQueued) ObsidianSurfaceElevated else ObsidianSurface,
+        shape = RoundedCornerShape(18.dp),
+        color = if (isQueued) GlassSurfaceElevated else GlassSurface,
         border = BorderStroke(
             width = 1.dp,
-            color = if (isQueued) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else ObsidianBorder
+            brush = glassBorderBrush(if (isQueued) AuroraTeal else null)
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onToggle)
             .testTag("queue_picker_row_${chapter.id}")
     ) {
@@ -793,7 +770,7 @@ private fun LibraryQueuePickerRow(
                 modifier = Modifier
                     .size(width = 40.dp, height = 54.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(ObsidianSurfaceElevated)
+                    .background(GlassSurfaceElevated)
             )
 
             Spacer(modifier = Modifier.width(12.dp))

@@ -5,10 +5,20 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -36,16 +46,12 @@ import androidx.compose.material.icons.outlined.QueuePlayNext
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
@@ -55,6 +61,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -65,11 +72,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -77,17 +86,23 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.data.ChapterExporter
+import com.example.data.ExportFormat
 import com.example.data.ImportProgress
 import com.example.data.MangaChapter
+import com.example.ui.screens.ExportFormatBottomSheet
+import com.example.ui.screens.ExportProgressDialog
 import com.example.ui.screens.ImportMangaBottomSheet
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.MangaReaderScreen
 import com.example.ui.screens.QueueScreen
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.theme.ObsidianBackground
-import com.example.ui.theme.ObsidianBorder
-import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.AuroraGlassBackdrop
+import com.example.ui.theme.AuroraTeal
+import com.example.ui.theme.GlassCard
+import com.example.ui.theme.GlassNavSurface
+import com.example.ui.theme.GlassSurface
+import com.example.ui.theme.GlassSurfaceHighest
+import com.example.ui.theme.glassBorderBrush
 
 private enum class KomaTab(
     val route: String,
@@ -122,17 +137,16 @@ fun KomaApp(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var selectedTab by rememberSaveable { mutableStateOf(KomaTab.LIBRARY) }
     var showImportSheet by remember { mutableStateOf(false) }
-    var pendingExportChapter by remember { mutableStateOf<MangaChapter?>(null) }
+    var exportSheetChapter by remember { mutableStateOf<MangaChapter?>(null) }
+    var pendingExportRequest by remember { mutableStateOf<Pair<MangaChapter, ExportFormat>?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val readerChapter = uiState.activeReaderChapter
 
-    // Return to Library tab before exiting when on a secondary tab (and reader is closed)
     BackHandler(enabled = readerChapter == null && selectedTab != KomaTab.LIBRARY) {
         selectedTab = KomaTab.LIBRARY
     }
 
-    // Modern ActivityResult launchers (API 26–36+, zero legacy requestCode)
     val archiveDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -157,13 +171,37 @@ fun KomaApp(
         }
     }
 
-    val exportCbzLauncher = rememberLauncherForActivityResult(
+    val exportZipLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
-        val chapterToExport = pendingExportChapter
-        pendingExportChapter = null
-        if (uri != null && chapterToExport != null) {
-            viewModel.exportChapterToCbz(chapterToExport, uri)
+        val req = pendingExportRequest
+        pendingExportRequest = null
+        if (uri != null && req != null) {
+            viewModel.exportChapterToDocument(req.first, req.second, uri)
+        }
+    }
+
+    val exportPdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        val req = pendingExportRequest
+        pendingExportRequest = null
+        if (uri != null && req != null) {
+            viewModel.exportChapterToDocument(req.first, req.second, uri)
+        }
+    }
+
+    fun startExportFormat(chapter: MangaChapter, format: ExportFormat) {
+        if (format.savesToGallery) {
+            viewModel.exportChapterToGallery(chapter, format)
+        } else {
+            pendingExportRequest = chapter to format
+            val filename = ChapterExporter.buildDefaultFilename(chapter.title, format)
+            if (format == ExportFormat.PDF) {
+                exportPdfLauncher.launch(filename)
+            } else {
+                exportZipLauncher.launch(filename)
+            }
         }
     }
 
@@ -188,16 +226,13 @@ fun KomaApp(
                 pages = uiState.readerPages,
                 revision = uiState.queueEngine.revision,
                 retranslatingPageIndex = uiState.queueEngine.retranslatingPageIndex,
-                isExportingCbz = uiState.isExportingCbz,
+                isExporting = uiState.isExporting,
                 onBack = viewModel::closeReader,
                 onRetranslatePage = { pageIdx ->
                     viewModel.retranslatePage(readerChapter, pageIdx)
                 },
-                onExportCbz = {
-                    pendingExportChapter = readerChapter
-                    exportCbzLauncher.launch(
-                        ChapterExporter.buildDefaultCbzFilename(readerChapter.title)
-                    )
+                onOpenExportOptions = {
+                    exportSheetChapter = readerChapter
                 }
             )
 
@@ -206,194 +241,202 @@ fun KomaApp(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = 96.dp, start = 16.dp, end = 16.dp)
+                    .padding(bottom = 104.dp, start = 16.dp, end = 16.dp)
             ) { data ->
                 Snackbar(
                     snackbarData = data,
-                    containerColor = ObsidianSurfaceElevated,
+                    containerColor = GlassSurfaceHighest,
                     contentColor = MaterialTheme.colorScheme.onSurface,
                     actionColor = MaterialTheme.colorScheme.primary,
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(16.dp)
                 )
             }
+        }
+
+        exportSheetChapter?.let { ch ->
+            ExportFormatBottomSheet(
+                chapter = ch,
+                onDismiss = { exportSheetChapter = null },
+                onSelectFormat = { format -> startExportFormat(ch, format) }
+            )
+        }
+
+        uiState.exportProgress?.let { progress ->
+            ExportProgressDialog(progress = progress)
         }
         return
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useNavRail = maxWidth >= 840.dp
+    AuroraGlassBackdrop {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useNavRail = maxWidth >= 840.dp
 
-        Row(modifier = Modifier.fillMaxSize()) {
-            if (useNavRail) {
-                NavigationRail(
-                    containerColor = ObsidianSurface,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.fillMaxHeight()
-                ) {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    KomaTab.entries.forEach { tab ->
-                        val isSelected = selectedTab == tab
-                        NavigationRailItem(
-                            selected = isSelected,
-                            onClick = { selectedTab = tab },
-                            icon = {
-                                TabIconWithOptionalBadge(
-                                    tab = tab,
-                                    selected = isSelected,
-                                    queueCount = uiState.queuedChapterIds.size
-                                )
-                            },
-                            label = { Text(stringResource(tab.labelRes)) },
-                            colors = NavigationRailItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            ),
-                            modifier = Modifier.testTag("nav_rail_${tab.route}")
-                        )
-                    }
-                }
-            }
-
-            Scaffold(
-                modifier = Modifier.fillMaxSize(),
-                containerColor = ObsidianBackground,
-                contentWindowInsets = WindowInsets.safeDrawing,
-                snackbarHost = {
-                    SnackbarHost(hostState = snackbarHostState) { data ->
-                        Snackbar(
-                            snackbarData = data,
-                            containerColor = ObsidianSurfaceElevated,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            actionColor = MaterialTheme.colorScheme.primary,
-                            shape = RoundedCornerShape(14.dp)
-                        )
-                    }
-                },
-                floatingActionButton = {
-                    if (selectedTab == KomaTab.LIBRARY) {
-                        ExtendedFloatingActionButton(
-                            onClick = { showImportSheet = true },
-                            icon = {
-                                Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = stringResource(R.string.cd_import_manga)
-                                )
-                            },
-                            text = {
-                                Text(
-                                    text = stringResource(R.string.library_import_fab),
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                            },
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = Color.White,
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.testTag("import_manga_fab")
-                        )
-                    }
-                },
-                bottomBar = {
-                    if (!useNavRail) {
-                        NavigationBar(
-                            containerColor = ObsidianSurface,
-                            tonalElevation = 0.dp
-                        ) {
-                            KomaTab.entries.forEach { tab ->
-                                val isSelected = selectedTab == tab
-                                NavigationBarItem(
-                                    selected = isSelected,
-                                    onClick = { selectedTab = tab },
-                                    icon = {
-                                        TabIconWithOptionalBadge(
-                                            tab = tab,
-                                            selected = isSelected,
-                                            queueCount = uiState.queuedChapterIds.size
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = stringResource(tab.labelRes),
-                                            style = MaterialTheme.typography.labelLarge
-                                        )
-                                    },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                    ),
-                                    modifier = Modifier.testTag("nav_bar_${tab.route}")
-                                )
-                            }
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (useNavRail) {
+                    NavigationRail(
+                        containerColor = GlassNavSurface,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.fillMaxHeight()
+                    ) {
+                        Spacer(modifier = Modifier.height(16.dp))
+                        KomaTab.entries.forEach { tab ->
+                            val isSelected = selectedTab == tab
+                            NavigationRailItem(
+                                selected = isSelected,
+                                onClick = { selectedTab = tab },
+                                icon = {
+                                    TabIconWithOptionalBadge(
+                                        tab = tab,
+                                        selected = isSelected,
+                                        queueCount = uiState.queuedChapterIds.size
+                                    )
+                                },
+                                label = { Text(stringResource(tab.labelRes)) },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                                modifier = Modifier.testTag("nav_rail_${tab.route}")
+                            )
                         }
                     }
                 }
-            ) { innerPadding ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
-                    AnimatedContent(
-                        targetState = selectedTab,
-                        transitionSpec = { fadeIn() togetherWith fadeOut() },
-                        label = "KomaTabTransition"
-                    ) { tab ->
-                        when (tab) {
-                            KomaTab.LIBRARY -> {
-                                LibraryScreen(
-                                    chapters = uiState.filteredChapters,
-                                    totalChapterCount = uiState.chapters.size,
-                                    queuedChapterIds = uiState.queuedChapterIds.toSet(),
-                                    activeTranslatingChapterId = if (uiState.queueEngine.isRunning) {
-                                        uiState.queueEngine.activeChapterId
-                                    } else {
-                                        null
-                                    },
-                                    searchQuery = uiState.searchQuery,
-                                    onSearchQueryChange = viewModel::updateSearchQuery,
-                                    onOpenImportSheet = { showImportSheet = true },
-                                    onOpenReader = viewModel::openReader,
-                                    onTranslateChapter = { chapter ->
-                                        viewModel.translateChapter(chapter)
-                                    },
-                                    onDeleteChapter = viewModel::deleteChapter
-                                )
-                            }
 
-                            KomaTab.QUEUE -> {
-                                QueueScreen(
-                                    allChapters = uiState.chapters,
-                                    queuedChapters = uiState.queuedChapters,
-                                    queueEngine = uiState.queueEngine,
-                                    apiKeyCount = uiState.settings.apiKeys.size,
-                                    activeModelId = uiState.settings.activeModelId,
-                                    onToggleQueueChapter = viewModel::toggleQueueChapter,
-                                    onMoveQueuedChapter = viewModel::moveQueuedChapter,
-                                    onStartOrResumeQueue = viewModel::startOrResumeQueue,
-                                    onPauseQueue = viewModel::pauseQueue,
-                                    onCancelTranslation = viewModel::cancelActiveTranslation,
-                                    onClearQueue = viewModel::clearQueue,
-                                    onNavigateToSettings = { selectedTab = KomaTab.SETTINGS }
-                                )
-                            }
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = Color.Transparent,
+                    contentWindowInsets = WindowInsets.safeDrawing,
+                    snackbarHost = {
+                        SnackbarHost(hostState = snackbarHostState) { data ->
+                            Snackbar(
+                                snackbarData = data,
+                                containerColor = GlassSurfaceHighest,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                actionColor = MaterialTheme.colorScheme.primary,
+                                shape = RoundedCornerShape(16.dp)
+                            )
+                        }
+                    },
+                    floatingActionButton = {
+                        if (selectedTab == KomaTab.LIBRARY) {
+                            ExtendedFloatingActionButton(
+                                onClick = { showImportSheet = true },
+                                icon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = stringResource(R.string.cd_import_manga)
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        text = stringResource(R.string.library_import_fab),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
+                                containerColor = AuroraTeal,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                shape = RoundedCornerShape(20.dp),
+                                elevation = FloatingActionButtonDefaults.elevation(
+                                    defaultElevation = 4.dp,
+                                    pressedElevation = 2.dp
+                                ),
+                                modifier = Modifier
+                                    .border(
+                                        BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                                        RoundedCornerShape(20.dp)
+                                    )
+                                    .testTag("import_manga_fab")
+                            )
+                        }
+                    },
+                    bottomBar = {
+                        if (!useNavRail) {
+                            GlassPillBottomBar(
+                                selectedTab = selectedTab,
+                                queueCount = uiState.queuedChapterIds.size,
+                                onSelectTab = { selectedTab = it }
+                            )
+                        }
+                    }
+                ) { innerPadding ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                    ) {
+                        AnimatedContent(
+                            targetState = selectedTab,
+                            transitionSpec = {
+                                (fadeIn(animationSpec = tween(260)) +
+                                    scaleIn(
+                                        initialScale = 0.975f,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    )) togetherWith fadeOut(animationSpec = tween(170))
+                            },
+                            label = "KomaTabTransition"
+                        ) { tab ->
+                            when (tab) {
+                                KomaTab.LIBRARY -> {
+                                    LibraryScreen(
+                                        chapters = uiState.filteredChapters,
+                                        totalChapterCount = uiState.chapters.size,
+                                        queuedChapterIds = uiState.queuedChapterIds.toSet(),
+                                        activeTranslatingChapterId = if (uiState.queueEngine.isRunning) {
+                                            uiState.queueEngine.activeChapterId
+                                        } else {
+                                            null
+                                        },
+                                        searchQuery = uiState.searchQuery,
+                                        onSearchQueryChange = viewModel::updateSearchQuery,
+                                        onOpenImportSheet = { showImportSheet = true },
+                                        onOpenReader = viewModel::openReader,
+                                        onTranslateChapter = { chapter ->
+                                            viewModel.translateChapter(chapter)
+                                        },
+                                        onExportChapter = { chapter ->
+                                            exportSheetChapter = chapter
+                                        },
+                                        onDeleteChapter = viewModel::deleteChapter
+                                    )
+                                }
 
-                            KomaTab.SETTINGS -> {
-                                SettingsScreen(
-                                    settings = uiState.settings,
-                                    onAddApiKey = viewModel::addApiKey,
-                                    onDeleteApiKey = viewModel::deleteApiKey,
-                                    onMoveApiKey = viewModel::moveApiKey,
-                                    onSelectModelPreset = viewModel::selectModelPreset,
-                                    onSelectFetchedModel = viewModel::selectFetchedModel,
-                                    onCustomModelChange = viewModel::updateCustomModelId,
-                                    onTranslateSfxChange = viewModel::setTranslateSfx,
-                                    onAutoRetryChange = viewModel::setAutoRetryRateLimit
-                                )
+                                KomaTab.QUEUE -> {
+                                    QueueScreen(
+                                        allChapters = uiState.chapters,
+                                        queuedChapters = uiState.queuedChapters,
+                                        queueEngine = uiState.queueEngine,
+                                        apiKeyCount = uiState.settings.apiKeys.size,
+                                        activeModelId = uiState.settings.activeModelId,
+                                        onToggleQueueChapter = viewModel::toggleQueueChapter,
+                                        onMoveQueuedChapter = viewModel::moveQueuedChapter,
+                                        onStartOrResumeQueue = viewModel::startOrResumeQueue,
+                                        onPauseQueue = viewModel::pauseQueue,
+                                        onCancelTranslation = viewModel::cancelActiveTranslation,
+                                        onClearQueue = viewModel::clearQueue,
+                                        onNavigateToSettings = { selectedTab = KomaTab.SETTINGS }
+                                    )
+                                }
+
+                                KomaTab.SETTINGS -> {
+                                    SettingsScreen(
+                                        settings = uiState.settings,
+                                        onAddApiKey = viewModel::addApiKey,
+                                        onDeleteApiKey = viewModel::deleteApiKey,
+                                        onMoveApiKey = viewModel::moveApiKey,
+                                        onSelectModelPreset = viewModel::selectModelPreset,
+                                        onSelectFetchedModel = viewModel::selectFetchedModel,
+                                        onCustomModelChange = viewModel::updateCustomModelId,
+                                        onTranslateSfxChange = viewModel::setTranslateSfx,
+                                        onAutoRetryChange = viewModel::setAutoRetryRateLimit
+                                    )
+                                }
                             }
                         }
                     }
@@ -419,8 +462,127 @@ fun KomaApp(
         )
     }
 
+    exportSheetChapter?.let { ch ->
+        ExportFormatBottomSheet(
+            chapter = ch,
+            onDismiss = { exportSheetChapter = null },
+            onSelectFormat = { format -> startExportFormat(ch, format) }
+        )
+    }
+
     uiState.importProgress?.let { progress ->
         ImportProgressDialog(progress = progress)
+    }
+
+    uiState.exportProgress?.let { progress ->
+        ExportProgressDialog(progress = progress)
+    }
+}
+
+/**
+ * Floating translucent frosted-glass pill navigation dock with smooth spring transitions
+ * and safe navigation bar inset handling.
+ */
+@Composable
+private fun GlassPillBottomBar(
+    selectedTab: KomaTab,
+    queueCount: Int,
+    onSelectTab: (KomaTab) -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        val dockShape = RoundedCornerShape(28.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(dockShape)
+                .background(GlassNavSurface)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.10f),
+                            Color.Transparent
+                        )
+                    )
+                )
+                .border(BorderStroke(1.dp, glassBorderBrush()), dockShape)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            KomaTab.entries.forEach { tab ->
+                val isSelected = selectedTab == tab
+                val pillBg by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        AuroraTeal.copy(alpha = 0.22f)
+                    } else {
+                        Color.Transparent
+                    },
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    label = "TabPillBg_${tab.route}"
+                )
+                val pillBorder by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        AuroraTeal.copy(alpha = 0.48f)
+                    } else {
+                        Color.Transparent
+                    },
+                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                    label = "TabPillBorder_${tab.route}"
+                )
+                val contentTint by animateColorAsState(
+                    targetValue = if (isSelected) {
+                        AuroraTeal
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    animationSpec = tween(220),
+                    label = "TabContentTint_${tab.route}"
+                )
+
+                val itemShape = RoundedCornerShape(22.dp)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(50.dp)
+                        .clip(itemShape)
+                        .background(pillBg)
+                        .border(BorderStroke(1.dp, pillBorder), itemShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = ripple(color = AuroraTeal.copy(alpha = 0.35f)),
+                            onClick = { onSelectTab(tab) }
+                        )
+                        .testTag("nav_bar_${tab.route}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        TabIconWithOptionalBadge(
+                            tab = tab,
+                            selected = isSelected,
+                            queueCount = queueCount,
+                            tint = contentTint
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(tab.labelRes),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = contentTint,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -428,29 +590,37 @@ fun KomaApp(
 private fun TabIconWithOptionalBadge(
     tab: KomaTab,
     selected: Boolean,
-    queueCount: Int
+    queueCount: Int,
+    tint: Color = Color.Unspecified
 ) {
     val icon = if (selected) tab.selectedIcon else tab.unselectedIcon
     if (tab == KomaTab.QUEUE && queueCount > 0) {
         BadgedBox(
             badge = {
                 Badge(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = Color.White
+                    containerColor = AuroraTeal,
+                    contentColor = Color(0xFF03221F)
                 ) {
-                    Text(text = if (queueCount > 99) "99+" else queueCount.toString())
+                    Text(
+                        text = if (queueCount > 99) "99+" else queueCount.toString(),
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         ) {
             Icon(
                 imageVector = icon,
-                contentDescription = stringResource(tab.labelRes)
+                contentDescription = stringResource(tab.labelRes),
+                tint = if (tint != Color.Unspecified) tint else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(21.dp)
             )
         }
     } else {
         Icon(
             imageVector = icon,
-            contentDescription = stringResource(tab.labelRes)
+            contentDescription = stringResource(tab.labelRes),
+            tint = if (tint != Color.Unspecified) tint else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(21.dp)
         )
     }
 }
@@ -464,18 +634,14 @@ private fun ImportProgressDialog(progress: ImportProgress) {
             dismissOnClickOutside = false
         )
     ) {
-        Card(
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = ObsidianSurfaceElevated),
-            border = BorderStroke(1.dp, ObsidianBorder),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("import_progress_dialog")
+        GlassCard(
+            shape = RoundedCornerShape(24.dp),
+            containerColor = GlassSurfaceHighest,
+            contentPadding = 22.dp,
+            modifier = Modifier.testTag("import_progress_dialog")
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(22.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -500,14 +666,19 @@ private fun ImportProgressDialog(progress: ImportProgress) {
 
                 val total = progress.totalPages
                 if (total != null && total > 0) {
+                    val animatedProgress by animateFloatAsState(
+                        targetValue = (progress.currentPage.toFloat() / total.toFloat()).coerceIn(0f, 1f),
+                        animationSpec = spring(stiffness = Spring.StiffnessLow),
+                        label = "ImportProgress"
+                    )
                     LinearProgressIndicator(
-                        progress = { (progress.currentPage.toFloat() / total.toFloat()).coerceIn(0f, 1f) },
+                        progress = { animatedProgress },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(6.dp)
+                            .height(7.dp)
                             .clip(RoundedCornerShape(4.dp)),
                         color = MaterialTheme.colorScheme.primary,
-                        trackColor = ObsidianSurface,
+                        trackColor = GlassSurface,
                         strokeCap = StrokeCap.Round
                     )
                     Text(
@@ -519,10 +690,10 @@ private fun ImportProgressDialog(progress: ImportProgress) {
                     LinearProgressIndicator(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(6.dp)
+                            .height(7.dp)
                             .clip(RoundedCornerShape(4.dp)),
                         color = MaterialTheme.colorScheme.primary,
-                        trackColor = ObsidianSurface,
+                        trackColor = GlassSurface,
                         strokeCap = StrokeCap.Round
                     )
                     if (progress.currentPage > 0) {

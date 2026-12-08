@@ -2,31 +2,43 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Dark Obsidian Surface Hierarchy
-val ObsidianBackground = Color(0xFF0E0F13)
-val ObsidianSurface = Color(0xFF171921)
-val ObsidianSurfaceElevated = Color(0xFF1E212C)
-val ObsidianSurfaceHighest = Color(0xFF262A38)
-val ObsidianBorder = Color(0xFF2B2F3E)
-val ObsidianBorderSubtle = Color(0xFF1F2330)
+// Aurora Glass — Deep Abyssal Midnight Canvas & Translucent Frosted Surfaces
+val AbyssalBackground = Color(0xFF060B16)
+val AbyssalDeep = Color(0xFF091121)
 
-// Primary Indigo/Violet Accent System
-val ElectricIndigo = Color(0xFF7C6CFF)
-val ElectricIndigoBright = Color(0xFFA296FF)
-val ElectricIndigoContainer = Color(0xFF24204A)
-val OnElectricIndigoContainer = Color(0xFFDAD5FF)
+// Semi-transparent Frosted Glass Layers (let ambient Aurora glow softly shine through)
+val GlassSurface = Color(0x8C111C33)           // ~55% translucent frosted glass
+val GlassSurfaceElevated = Color(0xAD172542)   // ~68% elevated frosted glass
+val GlassSurfaceHighest = Color(0xCC1E3054)    // ~80% dialogs, dropdowns, snackbars
+val GlassNavSurface = Color(0xC20B1324)        // ~76% floating glass navigation dock
 
-// Secondary & Semantic Accents
-val CyanSpark = Color(0xFF38BDF8)
-val CyanSparkContainer = Color(0xFF132A3A)
-val EmeraldSuccess = Color(0xFF22C55E)
-val EmeraldContainer = Color(0xFF122C1F)
-val AmberWarning = Color(0xFFF59E0B)
-val AmberContainer = Color(0xFF322510)
-val CoralError = Color(0xFFEF4444)
-val CoralErrorContainer = Color(0xFF38161A)
+// Specular Glass Borders
+val GlassBorderBright = Color(0x38FFFFFF)      // ~22% top-left frosted specular rim
+val GlassBorderSoft = Color(0x1CFFFFFF)        // ~11% subtle divider / edge
+val GlassBorderSubtle = Color(0x12FFFFFF)      // ~7% soft internal separator
 
-// High-Contrast Typography Ink
-val InkPrimary = Color(0xFFF4F5F8)
-val InkSecondary = Color(0xFF9EA4B8)
-val InkMuted = Color(0xFF6B7287)
+// Primary Luminous Teal / Aqua Accent System
+val AuroraTeal = Color(0xFF2DD4BF)
+val AuroraTealBright = Color(0xFF5EEAD4)
+val AuroraTealDeep = Color(0xFF0F766E)
+val AuroraTealContainer = Color(0x66134E4A)    // Translucent teal glass pill
+val OnAuroraTealContainer = Color(0xFFCCFBF1)
+
+// Secondary Electric Sky & Ambient Rose Accents
+val AuroraSky = Color(0xFF38BDF8)
+val AuroraSkyContainer = Color(0x52123552)
+val AuroraRose = Color(0xFFF472B6)
+val AuroraRoseContainer = Color(0x474C1D3D)
+
+// Semantic Status Accents (translucent-ready)
+val EmeraldSuccess = Color(0xFF34D399)
+val EmeraldContainer = Color(0x590F3D2E)
+val AmberWarning = Color(0xFFFBBF24)
+val AmberContainer = Color(0x59422D0D)
+val CoralError = Color(0xFFFB7185)
+val CoralErrorContainer = Color(0x5E4A1624)
+
+// High-Contrast Crisp Ice Typography Ink
+val InkPrimary = Color(0xFFF1F5F9)
+val InkSecondary = Color(0xFF9FB0C9)
+val InkMuted = Color(0xFF6B7F9E)

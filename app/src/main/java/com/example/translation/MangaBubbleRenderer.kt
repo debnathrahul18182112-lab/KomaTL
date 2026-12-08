@@ -170,8 +170,13 @@ class MangaBubbleRenderer(private val context: Context) {
             return
         }
 
-        // Try border-respecting BFS flood-fill to clean the exact bubble interior and discover full oval width
+        // Try border-respecting BFS flood-fill (handles both enclosed bubbles AND bubbles touching white gutters)
         val cleaned = cleanBubbleInteriorWithFloodFill(
+            bitmap = bitmap,
+            rawRect = rawRect,
+            bgColor = profile.fillColor,
+            isRectShape = bubble.shape == "rect"
+        ) ?: cleanMarginTouchingBubbleInterior(
             bitmap = bitmap,
             rawRect = rawRect,
             bgColor = profile.fillColor,
@@ -181,25 +186,32 @@ class MangaBubbleRenderer(private val context: Context) {
         val textRect = if (cleaned != null) {
             cleaned.textRect
         } else {
-            // Safe fallback when bubble border is open/borderless: draw matching colored smooth oval/rounded rect
+            // Final fallback for open/gradient artwork bubbles
+            val padX = (rawRect.width() * 0.08f).coerceIn(4f, 16f)
+            val padY = (rawRect.height() * 0.06f).coerceIn(4f, 14f)
+            val paddedRect = RectF(
+                (rawRect.left - padX).coerceAtLeast(0f),
+                (rawRect.top - padY).coerceAtLeast(0f),
+                (rawRect.right + padX).coerceAtMost(imgW),
+                (rawRect.bottom + padY).coerceAtMost(imgH)
+            )
             val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.FILL
                 color = profile.fillColor
             }
             if (bubble.shape == "rect") {
-                val radius = (min(rawRect.width(), rawRect.height()) * 0.14f).coerceIn(6f, 20f)
-                canvas.drawRoundRect(rawRect, radius, radius, fillPaint)
+                val radius = (min(paddedRect.width(), paddedRect.height()) * 0.14f).coerceIn(6f, 20f)
+                canvas.drawRoundRect(paddedRect, radius, radius, fillPaint)
             } else {
-                canvas.drawOval(rawRect, fillPaint)
+                canvas.drawOval(paddedRect, fillPaint)
             }
-            // Inset slightly so text sits neatly inside the oval
-            val insetX = rawRect.width() * 0.10f
-            val insetY = rawRect.height() * 0.10f
+            val insetX = paddedRect.width() * 0.09f
+            val insetY = paddedRect.height() * 0.09f
             RectF(
-                rawRect.left + insetX,
-                rawRect.top + insetY,
-                rawRect.right - insetX,
-                rawRect.bottom - insetY
+                paddedRect.left + insetX,
+                paddedRect.top + insetY,
+                paddedRect.right - insetX,
+                paddedRect.bottom - insetY
             )
         }
 
@@ -235,10 +247,10 @@ class MangaBubbleRenderer(private val context: Context) {
     }
 
     /**
-     * Border-respecting local flood-fill cleaner:
+     * Border-respecting local flood-fill cleaner for enclosed speech bubbles:
      * Finds the exact connected interior matching [bgColor], verifies it doesn't leak out of
      * the speech bubble, fills each scanline span inside the bubble with [bgColor] (erasing
-     * original Japanese ink while preserving borders/hair), and returns the true inscribed text rect.
+     * ALL Japanese ink & furigana while preserving borders/hair), and returns the true inscribed text rect.
      */
     private fun cleanBubbleInteriorWithFloodFill(
         bitmap: Bitmap,
@@ -249,10 +261,10 @@ class MangaBubbleRenderer(private val context: Context) {
         val bw = bitmap.width
         val bh = bitmap.height
 
-        // Expand search window generously horizontally so narrow vertical Japanese text boxes
-        // automatically discover the full horizontal oval width of the speech bubble!
-        val expandX = max(rawRect.width() * 0.65f, rawRect.height() * 0.30f).coerceAtMost(bw * 0.16f)
-        val expandY = max(rawRect.height() * 0.18f, 16f).coerceAtMost(bh * 0.08f)
+        // Expand generously horizontally & moderately vertically so narrow or slightly shifted
+        // Gemini boxes still discover the ENTIRE speech bubble interior!
+        val expandX = max(rawRect.width() * 0.75f, rawRect.height() * 0.34f).coerceAtMost(bw * 0.22f)
+        val expandY = max(rawRect.height() * 0.24f, 22f).coerceAtMost(bh * 0.11f)
 
         val roiLeft = (rawRect.left - expandX).roundToInt().coerceIn(0, bw - 1)
         val roiTop = (rawRect.top - expandY).roundToInt().coerceIn(0, bh - 1)
@@ -279,7 +291,6 @@ class MangaBubbleRenderer(private val context: Context) {
                 maxOf(dr, dg, db) <= BG_COLOR_DIST_THRESHOLD + 12
         }
 
-        // Seed BFS from background-matching pixels inside Gemini's original box
         val visited = BooleanArray(roiW * roiH)
         val queue = IntArray(roiW * roiH)
         var head = 0
@@ -354,14 +365,13 @@ class MangaBubbleRenderer(private val context: Context) {
             }
         }
 
-        // Leak detector: if the flood-fill spilled widely onto the outer ROI perimeter,
-        // this isn't an enclosed speech bubble (e.g. open white background panel).
+        // Leak detector: if the flood-fill spilled onto the outer ROI perimeter (e.g., bubble touches white gutter),
+        // hand off to cleanMarginTouchingBubbleInterior which handles gutter-touching bubbles cleanly!
         val roiPerimeter = 2 * (roiW + roiH)
         if (roiEdgeHits > roiPerimeter * 0.14f) {
             return null
         }
 
-        // Determine vertical bounds of the discovered bubble interior
         var minY = roiH
         var maxY = -1
         for (ry in 0 until roiH) {
@@ -372,15 +382,12 @@ class MangaBubbleRenderer(private val context: Context) {
         }
         if (maxY - minY < 14) return null
 
-        // Clean every scanline span strictly inside the bubble (inset 2px from dark border outline!)
         val borderProtectPx = if (isRectShape) 3 else 2
         for (ry in (minY + 1) until maxY) {
             val leftSpan = rowMinX[ry]
             val rightSpan = rowMaxX[ry]
             if (rightSpan - leftSpan < borderProtectPx * 2 + 4) continue
 
-            // Protect speech bubble tail: if a row near top/bottom suddenly becomes very narrow
-            // compared to the bubble core, don't erase the narrow tail tip.
             val fillStart = (leftSpan + borderProtectPx).coerceIn(0, roiW - 1)
             val fillEnd = (rightSpan - borderProtectPx).coerceIn(fillStart, roiW - 1)
             val rowOffset = ry * roiW
@@ -391,10 +398,9 @@ class MangaBubbleRenderer(private val context: Context) {
 
         bitmap.setPixels(pixels, 0, roiW, roiLeft, roiTop, roiW, roiH)
 
-        // Compute the largest clean inscribed text rectangle inside the vertical core of the bubble
         val bubbleH = maxY - minY
-        val coreTop = minY + (bubbleH * (if (isRectShape) 0.08f else 0.14f)).roundToInt()
-        val coreBottom = maxY - (bubbleH * (if (isRectShape) 0.08f else 0.14f)).roundToInt()
+        val coreTop = minY + (bubbleH * (if (isRectShape) 0.08f else 0.13f)).roundToInt()
+        val coreBottom = maxY - (bubbleH * (if (isRectShape) 0.08f else 0.13f)).roundToInt()
         if (coreBottom - coreTop < 12) return null
 
         val leftSamples = mutableListOf<Int>()
@@ -410,7 +416,6 @@ class MangaBubbleRenderer(private val context: Context) {
         leftSamples.sort()
         rightSamples.sort()
 
-        // Use 70th percentile of left walls & 30th percentile of right walls to stay safely inside ovals
         val pLeft = leftSamples[((leftSamples.size - 1) * (if (isRectShape) 0.50f else 0.72f)).roundToInt()]
         val pRight = rightSamples[((rightSamples.size - 1) * (if (isRectShape) 0.50f else 0.28f)).roundToInt()]
 
@@ -427,6 +432,155 @@ class MangaBubbleRenderer(private val context: Context) {
 
         if (finalRect.width() < 18f || finalRect.height() < 14f) return null
         return CleanedBubbleArea(textRect = finalRect, matchedClosedBubble = true)
+    }
+
+    /**
+     * Bounded Dual-Axis Interior Cleaner for speech bubbles that touch white page margins/gutters:
+     * Constrains BFS strictly to a tight padded window around [rawRect] and erases any pixel
+     * enclosed BOTH horizontally (between rowMinBg..rowMaxBg) AND vertically (between colMinBg..colMaxBg)
+     * by the bubble's connected background. Erases 100% of Japanese kanji/furigana without touching
+     * curved bubble outlines, faces, or panel artwork!
+     */
+    private fun cleanMarginTouchingBubbleInterior(
+        bitmap: Bitmap,
+        rawRect: RectF,
+        bgColor: Int,
+        isRectShape: Boolean
+    ): CleanedBubbleArea? {
+        val bw = bitmap.width
+        val bh = bitmap.height
+
+        val padX = max(rawRect.width() * 0.18f, 14f).coerceAtMost(bw * 0.10f)
+        val padY = max(rawRect.height() * 0.14f, 12f).coerceAtMost(bh * 0.07f)
+
+        val roiLeft = (rawRect.left - padX).roundToInt().coerceIn(0, bw - 1)
+        val roiTop = (rawRect.top - padY).roundToInt().coerceIn(0, bh - 1)
+        val roiRight = (rawRect.right + padX).roundToInt().coerceIn(roiLeft + 1, bw)
+        val roiBottom = (rawRect.bottom + padY).roundToInt().coerceIn(roiTop + 1, bh)
+
+        val roiW = roiRight - roiLeft
+        val roiH = roiBottom - roiTop
+        if (roiW < 14 || roiH < 14) return null
+
+        val pixels = IntArray(roiW * roiH)
+        bitmap.getPixels(pixels, 0, roiW, roiLeft, roiTop, roiW, roiH)
+
+        val bgR = Color.red(bgColor)
+        val bgG = Color.green(bgColor)
+        val bgB = Color.blue(bgColor)
+
+        fun isBg(idx: Int): Boolean {
+            val c = pixels[idx]
+            val dr = abs(Color.red(c) - bgR)
+            val dg = abs(Color.green(c) - bgG)
+            val db = abs(Color.blue(c) - bgB)
+            return dr + dg + db <= BG_COLOR_DIST_THRESHOLD * 3 &&
+                maxOf(dr, dg, db) <= BG_COLOR_DIST_THRESHOLD + 14
+        }
+
+        val visited = BooleanArray(roiW * roiH)
+        val queue = IntArray(roiW * roiH)
+        var head = 0
+        var tail = 0
+
+        val seedLeft = (rawRect.left.roundToInt() - roiLeft).coerceIn(0, roiW - 1)
+        val seedRight = (rawRect.right.roundToInt() - roiLeft).coerceIn(seedLeft, roiW - 1)
+        val seedTop = (rawRect.top.roundToInt() - roiTop).coerceIn(0, roiH - 1)
+        val seedBottom = (rawRect.bottom.roundToInt() - roiTop).coerceIn(seedTop, roiH - 1)
+
+        val stepX = max(1, (seedRight - seedLeft) / 14)
+        val stepY = max(1, (seedBottom - seedTop) / 14)
+        var sy = seedTop
+        while (sy <= seedBottom) {
+            var sx = seedLeft
+            while (sx <= seedRight) {
+                val idx = sy * roiW + sx
+                if (!visited[idx] && isBg(idx)) {
+                    visited[idx] = true
+                    queue[tail++] = idx
+                }
+                sx += stepX
+            }
+            sy += stepY
+        }
+
+        if (tail == 0) return null
+
+        val rowMinX = IntArray(roiH) { Int.MAX_VALUE }
+        val rowMaxX = IntArray(roiH) { -1 }
+        val colMinY = IntArray(roiW) { Int.MAX_VALUE }
+        val colMaxY = IntArray(roiW) { -1 }
+
+        while (head < tail) {
+            val cur = queue[head++]
+            val cx = cur % roiW
+            val cy = cur / roiW
+
+            if (cx < rowMinX[cy]) rowMinX[cy] = cx
+            if (cx > rowMaxX[cy]) rowMaxX[cy] = cx
+            if (cy < colMinY[cx]) colMinY[cx] = cy
+            if (cy > colMaxY[cx]) colMaxY[cx] = cy
+
+            if (cx > 0) {
+                val n = cur - 1
+                if (!visited[n] && isBg(n)) {
+                    visited[n] = true
+                    queue[tail++] = n
+                }
+            }
+            if (cx + 1 < roiW) {
+                val n = cur + 1
+                if (!visited[n] && isBg(n)) {
+                    visited[n] = true
+                    queue[tail++] = n
+                }
+            }
+            if (cy > 0) {
+                val n = cur - roiW
+                if (!visited[n] && isBg(n)) {
+                    visited[n] = true
+                    queue[tail++] = n
+                }
+            }
+            if (cy + 1 < roiH) {
+                val n = cur + roiW
+                if (!visited[n] && isBg(n)) {
+                    visited[n] = true
+                    queue[tail++] = n
+                }
+            }
+        }
+
+        // Verify enough of the ROI is actual bubble background
+        if (tail < (roiW * roiH) * 0.18f) return null
+
+        val protect = 2
+        for (ry in 0 until roiH) {
+            val minX = rowMinX[ry]
+            val maxX = rowMaxX[ry]
+            if (maxX - minX < protect * 2 + 2) continue
+            val rowOffset = ry * roiW
+            for (rx in (minX + protect)..(maxX - protect)) {
+                // Erase ONLY if also bounded vertically by bubble background (preserves panel art & borders)
+                if (ry >= colMinY[rx] + protect && ry <= colMaxY[rx] - protect) {
+                    pixels[rowOffset + rx] = bgColor
+                }
+            }
+        }
+
+        bitmap.setPixels(pixels, 0, roiW, roiLeft, roiTop, roiW, roiH)
+
+        // Place English text centered inside rawRect's clean core
+        val insetX = rawRect.width() * (if (isRectShape) 0.06f else 0.09f)
+        val insetY = rawRect.height() * (if (isRectShape) 0.06f else 0.10f)
+        val finalRect = RectF(
+            rawRect.left + insetX,
+            rawRect.top + insetY,
+            rawRect.right - insetX,
+            rawRect.bottom - insetY
+        )
+        if (finalRect.width() < 18f || finalRect.height() < 14f) return null
+        return CleanedBubbleArea(textRect = finalRect, matchedClosedBubble = false)
     }
 
     private fun drawBorderlessText(

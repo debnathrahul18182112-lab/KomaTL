@@ -63,11 +63,13 @@ class GeminiMangaTranslator {
 
     companion object {
         const val DEFAULT_MODEL_ID = "gemini-3.5-flash-lite"
-        private const val MAX_API_IMAGE_DIM = 1400
-        private const val API_JPEG_QUALITY = 85
+        private const val FALLBACK_MODEL_ID = "gemini-3.5-flash-lite"
+        private const val MAX_API_IMAGE_DIM = 1800
+        private const val API_JPEG_QUALITY = 86
         private const val CONNECT_TIMEOUT_MS = 25_000
         private const val READ_TIMEOUT_MS = 90_000
         private val BACKOFF_SECONDS = intArrayOf(5, 10, 20, 30, 30)
+        private val OVERLOAD_BACKOFF_SECONDS = intArrayOf(3, 6)
     }
 
     /**
@@ -171,7 +173,9 @@ class GeminiMangaTranslator {
             return@withContext PageTranslationResult.Failure("Source page image is missing.")
         }
 
-        val resolvedModelId = modelId.trim().ifEmpty { DEFAULT_MODEL_ID }
+        val requestedModelId = modelId.trim().ifEmpty { DEFAULT_MODEL_ID }
+        var activeModelId = requestedModelId
+        var hasFallenBackToLite = activeModelId.equals(FALLBACK_MODEL_ID, ignoreCase = true)
 
         val base64Image = try {
             encodeDownscaledJpegBase64(imageFile)
@@ -187,11 +191,13 @@ class GeminiMangaTranslator {
         val totalKeys = apiKeys.size
         var currentKeyIdx = startingKeyIndex.floorMod(totalKeys)
         var retryRound = 0
+        var overloadRound = 0
 
         while (true) {
             ensureActive()
 
             var allKeysRateLimited = true
+            var sawServerOverload = false
             var lastErrorMessage = "Translation request failed."
 
             for (attemptOffset in 0 until totalKeys) {
@@ -201,12 +207,12 @@ class GeminiMangaTranslator {
                 if (apiKey.isEmpty()) continue
 
                 onStatusUpdate(
-                    "Translating with $resolvedModelId (Key #${keyIdx + 1}/$totalKeys)…",
+                    "Translating with $activeModelId (Key #${keyIdx + 1}/$totalKeys)…",
                     keyIdx
                 )
 
                 val httpResult = executeGeminiRequest(
-                    modelId = resolvedModelId,
+                    modelId = activeModelId,
                     apiKey = apiKey,
                     payload = requestPayload
                 )
@@ -218,6 +224,14 @@ class GeminiMangaTranslator {
                             bubbles = bubbles,
                             usedKeyIndex = keyIdx
                         )
+                    }
+
+                    is HttpCallResult.ServerOverloaded -> {
+                        allKeysRateLimited = false
+                        sawServerOverload = true
+                        lastErrorMessage = "Model \"$activeModelId\" is experiencing high demand (${httpResult.httpCode})."
+                        // 503 high-demand is model-wide, no need to burn through every key immediately
+                        break
                     }
 
                     is HttpCallResult.RateLimited -> {
@@ -246,7 +260,7 @@ class GeminiMangaTranslator {
                     is HttpCallResult.FatalError -> {
                         allKeysRateLimited = false
                         lastErrorMessage = if (httpResult.httpCode == 404) {
-                            "Model \"$resolvedModelId\" is not enabled on this API key (404). Open Settings and tap \"Detect Models\" to pick a supported model."
+                            "Model \"$activeModelId\" is not enabled on this API key (404). Open Settings and tap \"Detect Models\" to pick a supported model."
                         } else {
                             httpResult.detail
                         }
@@ -257,7 +271,49 @@ class GeminiMangaTranslator {
                 }
             }
 
+            if (sawServerOverload) {
+                if (overloadRound < OVERLOAD_BACKOFF_SECONDS.size) {
+                    val waitSec = OVERLOAD_BACKOFF_SECONDS[overloadRound]
+                    overloadRound++
+                    for (remaining in waitSec downTo 1) {
+                        ensureActive()
+                        onStatusUpdate(
+                            "$activeModelId high demand (503) — retrying in ${remaining}s ($overloadRound/${OVERLOAD_BACKOFF_SECONDS.size})…",
+                            currentKeyIdx
+                        )
+                        delay(1_000L)
+                    }
+                    continue
+                } else if (!hasFallenBackToLite) {
+                    hasFallenBackToLite = true
+                    activeModelId = FALLBACK_MODEL_ID
+                    overloadRound = 0
+                    retryRound = 0
+                    onStatusUpdate(
+                        "$requestedModelId is busy (503) — switching seamlessly to $FALLBACK_MODEL_ID…",
+                        currentKeyIdx
+                    )
+                    delay(600L)
+                    continue
+                } else {
+                    return@withContext PageTranslationResult.Failure(
+                        "Gemini servers are temporarily overloaded (503). Please try again in a moment."
+                    )
+                }
+            }
+
             if (allKeysRateLimited && autoRetryRateLimit && retryRound < BACKOFF_SECONDS.size) {
+                if (!hasFallenBackToLite && retryRound >= 1) {
+                    hasFallenBackToLite = true
+                    activeModelId = FALLBACK_MODEL_ID
+                    retryRound = 0
+                    onStatusUpdate(
+                        "$requestedModelId hit rate limit — switching to $FALLBACK_MODEL_ID…",
+                        currentKeyIdx
+                    )
+                    delay(600L)
+                    continue
+                }
                 val waitSec = BACKOFF_SECONDS[retryRound]
                 retryRound++
                 for (remaining in waitSec downTo 1) {
@@ -271,7 +327,7 @@ class GeminiMangaTranslator {
                 currentKeyIdx = (currentKeyIdx + 1) % totalKeys
             } else {
                 val msg = if (allKeysRateLimited) {
-                    "Model \"$resolvedModelId\" hit quota/rate limit (429). Try gemini-3.5-flash-lite or tap \"Detect Models\" in Settings (note: consumer Gemini Pro does not include paid AI Studio API billing)."
+                    "Model \"$activeModelId\" hit quota/rate limit (429). Try gemini-3.5-flash-lite or tap \"Detect Models\" in Settings."
                 } else {
                     lastErrorMessage
                 }
@@ -332,22 +388,24 @@ class GeminiMangaTranslator {
 
         val prompt = """
 You are a professional English manga localizer and typesetter producing clean official-quality English manga pages.
-Analyze this manga page and detect every speech bubble, thought bubble, shout bubble, and narration caption box.
+Systematically scan EVERY panel on this page from TOP to BOTTOM, RIGHT to LEFT.
+Detect and translate EVERY SINGLE speech bubble, thought bubble, shout bubble, narration caption box, and chapter title box — DO NOT SKIP ANY BUBBLE (including small bubbles, side bubbles, or short exclamations).
 $sfxRule
 
 CRITICAL BOUNDING BOX RULES:
-1. For EVERY speech/thought/shout bubble, "box": [ymin, xmin, ymax, xmax] MUST span the ENTIRE clean interior width and height of the speech bubble (from inner left wall to inner right wall, inner top wall to inner bottom wall — NEVER a skinny narrow strip around vertical Japanese text!). Stay inside the bubble's black outline so you do not cover faces or hair.
-2. Set "shape" to:
-   - "oval" for normal rounded, oval, cloud, or spiky speech/thought bubbles
+1. For EVERY speech/thought/shout bubble, "box": [ymin, xmin, ymax, xmax] MUST completely cover ALL Japanese characters and furigana inside that bubble AND span the full clean interior width and height of the bubble (from inner left wall to inner right wall, inner top wall to inner bottom wall — NEVER leave half of a bubble or stray kana outside the box!).
+2. Stay inside the bubble's black outline so you do not cover faces or hair.
+3. Set "shape" to:
+   - "oval" for normal rounded, oval, cloud, double-lobed, or spiky speech/thought bubbles
    - "rect" for rectangular narration or caption boxes
    - "none" for borderless text floating directly over artwork or sound effects
-3. Merge text that belongs inside the same single speech bubble into ONE entry instead of splitting it into separate boxes.
+4. Merge all vertical columns of text belonging to the SAME single speech bubble into ONE combined bounding box and ONE English translation.
 
 TRANSLATION RULES:
-1. Translate into crisp, natural, punchy, idiomatic English manga dialogue (use natural contractions like WE'VE, CAN'T, YOU'D, WON'T; sound like a professional English manga volume).
+1. Translate into crisp, natural, punchy, idiomatic English manga dialogue (use natural contractions like WE'VE, CAN'T, YOU'D, WON'T; sound like an official English manga volume).
 2. NEVER output robotic literal phrasing, NEVER output romaji, NEVER output translator notes.
-3. Ignore page numbers, magazine margins, and scanlator watermarks.
-4. Keep English dialogue natural and concise so it typesets cleanly with full words inside each bubble.
+3. Ignore tiny page numbers, magazine margins, and scanlator watermarks.
+4. Keep English dialogue concise and natural so it typesets cleanly with full words inside each bubble.
 
 Return ONLY a JSON array of objects in this exact schema:
 [{"box": [ymin, xmin, ymax, xmax], "text": "WE'VE FINALLY FOUND YOU.", "isSfx": false, "shape": "oval"}]
@@ -366,7 +424,7 @@ Coordinates must be integers on a normalized 0 to 1000 scale. If the page has no
 
         val generationConfig = JSONObject()
             .put("responseMimeType", "application/json")
-            .put("temperature", 0.2)
+            .put("temperature", 0.15)
 
         val safetySettings = JSONArray()
         listOf(
@@ -391,6 +449,7 @@ Coordinates must be integers on a normalized 0 to 1000 scale. If the page has no
 
     private sealed interface HttpCallResult {
         data class Success(val responseBody: String) : HttpCallResult
+        data class ServerOverloaded(val httpCode: Int, val detail: String) : HttpCallResult
         data class RateLimited(val detail: String) : HttpCallResult
         data class AuthError(val detail: String) : HttpCallResult
         data class FatalError(val httpCode: Int, val detail: String) : HttpCallResult
@@ -436,6 +495,13 @@ Coordinates must be integers on a normalized 0 to 1000 scale. If the page has no
                 val apiErrorMsg = extractApiErrorMessage(body) ?: "HTTP $code"
                 val lower = (apiErrorMsg + " " + body).lowercase()
                 when {
+                    code == 503 || code == 500 || code == 502 || code == 504 ||
+                        lower.contains("high demand") ||
+                        lower.contains("unavailable") ||
+                        lower.contains("overloaded") ||
+                        lower.contains("try again later") ->
+                        HttpCallResult.ServerOverloaded(code, apiErrorMsg)
+
                     code == 429 || lower.contains("resource_exhausted") || lower.contains("quota") ->
                         HttpCallResult.RateLimited(apiErrorMsg)
 

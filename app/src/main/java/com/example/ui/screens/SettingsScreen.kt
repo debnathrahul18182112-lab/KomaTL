@@ -1,10 +1,15 @@
 package com.example.ui.screens
 
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +33,7 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
@@ -38,8 +44,6 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,6 +52,7 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
@@ -69,6 +74,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -85,19 +91,28 @@ import com.example.R
 import com.example.data.ApiKeyEntry
 import com.example.data.AppSettings
 import com.example.data.ModelPreset
-import com.example.ui.theme.CoralError
-import com.example.ui.theme.EmeraldSuccess
-import com.example.ui.theme.JetBrainsMonoFontFamily
-import com.example.ui.theme.ObsidianBorder
-import com.example.ui.theme.ObsidianBorderSubtle
-import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.translation.DiscoveredModel
 import com.example.translation.GeminiMangaTranslator
 import com.example.translation.ModelDiscoveryResult
+import com.example.ui.theme.AuroraTeal
+import com.example.ui.theme.CoralError
+import com.example.ui.theme.EmeraldSuccess
+import com.example.ui.theme.GlassBorderBright
+import com.example.ui.theme.GlassBorderSubtle
+import com.example.ui.theme.GlassCard
+import com.example.ui.theme.GlassSurface
+import com.example.ui.theme.GlassSurfaceElevated
+import com.example.ui.theme.GlassSurfaceHighest
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.glassBorderBrush
+import com.example.update.ApkDownloadProgress
+import com.example.update.ApkDownloadResult
 import com.example.update.AppUpdateChecker
 import com.example.update.AppUpdateInfo
 import com.example.update.UpdateCheckResult
+import java.io.File
+import java.util.Locale
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 private const val AI_STUDIO_API_KEY_URL = "https://aistudio.google.com/apikey"
@@ -128,11 +143,60 @@ fun SettingsScreen(
     var discoveredModels by remember { mutableStateOf<List<DiscoveredModel>>(emptyList()) }
     var modelDiscoveryNote by remember { mutableStateOf<String?>(null) }
     var modelDiscoveryIsError by remember { mutableStateOf(false) }
+
+    // Live in-app update state (zero Chrome/GitHub redirect!)
     var isCheckingUpdates by remember { mutableStateOf(false) }
     var updateStatusText by remember { mutableStateOf<String?>(null) }
     var updateStatusIsError by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var isDownloadingApk by remember { mutableStateOf(false) }
+    var apkDownloadProgress by remember { mutableStateOf<ApkDownloadProgress?>(null) }
+    var downloadedApkFile by remember { mutableStateOf<File?>(null) }
+    var needsInstallPermission by remember { mutableStateOf(false) }
+    var updateDialogError by remember { mutableStateOf<String?>(null) }
+    var downloadJob by remember { mutableStateOf<Job?>(null) }
+
     val revealedKeys = remember { mutableStateMapOf<String, Boolean>() }
+
+    // Automatically launches Android Package Installer the moment user grants "Install unknown apps"
+    val unknownSourcesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        val apk = downloadedApkFile
+        if (apk != null && apk.exists()) {
+            if (updateChecker.canRequestPackageInstalls(context)) {
+                needsInstallPermission = false
+                val launched = updateChecker.launchApkInstaller(context, apk)
+                if (launched) {
+                    availableUpdate = null
+                    updateStatusText = "Installer opened for update."
+                    updateStatusIsError = false
+                } else {
+                    updateDialogError = "Could not launch the Android installer for the downloaded APK."
+                }
+            } else {
+                needsInstallPermission = true
+                updateDialogError = "Please allow \"Install unknown apps\" for KomaTL so the update can install."
+            }
+        }
+    }
+
+    fun triggerApkInstall(apkFile: File) {
+        if (updateChecker.canRequestPackageInstalls(context)) {
+            needsInstallPermission = false
+            val launched = updateChecker.launchApkInstaller(context, apkFile)
+            if (launched) {
+                availableUpdate = null
+                updateStatusText = "Update downloaded — installer opened."
+                updateStatusIsError = false
+            } else {
+                updateDialogError = "Unable to launch package installer. Try tapping Install Update again."
+            }
+        } else {
+            needsInstallPermission = true
+            updateDialogError = null
+        }
+    }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -143,7 +207,7 @@ fun SettingsScreen(
                 .widthIn(max = 720.dp)
                 .fillMaxSize()
                 .testTag("settings_screen_list"),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 112.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item(key = "settings_header") {
@@ -156,7 +220,7 @@ fun SettingsScreen(
 
             // 1. Gemini API Keys Manager
             item(key = "api_keys_section") {
-                SettingsCard {
+                GlassCard(shape = RoundedCornerShape(22.dp), contentPadding = 16.dp) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -195,7 +259,11 @@ fun SettingsScreen(
                         Button(
                             onClick = { showAddKeyDialog = true },
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
                             modifier = Modifier.testTag("settings_add_key_button")
                         ) {
                             Icon(
@@ -206,7 +274,8 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = stringResource(R.string.settings_add_key),
-                                style = MaterialTheme.typography.labelLarge
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
@@ -221,7 +290,6 @@ fun SettingsScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Helper banner linking to Google AI Studio
                     Surface(
                         onClick = {
                             try {
@@ -234,9 +302,9 @@ fun SettingsScreen(
                                 ).show()
                             }
                         },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        border = BorderStroke(1.dp, AuroraTeal.copy(alpha = 0.35f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("settings_ai_studio_link")
@@ -273,9 +341,9 @@ fun SettingsScreen(
 
                     if (settings.apiKeys.isEmpty()) {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = ObsidianSurfaceElevated,
-                            border = BorderStroke(1.dp, ObsidianBorderSubtle),
+                            shape = RoundedCornerShape(14.dp),
+                            color = GlassSurfaceElevated,
+                            border = BorderStroke(1.dp, GlassBorderSubtle),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
@@ -308,7 +376,11 @@ fun SettingsScreen(
 
             // 2. Translation Preferences
             item(key = "translation_prefs_section") {
-                SettingsCard {
+                GlassCard(
+                    modifier = Modifier.animateContentSize(spring(stiffness = Spring.StiffnessMediumLow)),
+                    shape = RoundedCornerShape(22.dp),
+                    contentPadding = 16.dp
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.Default.Translate,
@@ -416,12 +488,12 @@ fun SettingsScreen(
                             trailingIcon = {
                                 ExposedDropdownMenuDefaults.TrailingIcon(expanded = modelMenuExpanded)
                             },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                unfocusedBorderColor = ObsidianBorder,
-                                focusedContainerColor = ObsidianSurfaceElevated,
-                                unfocusedContainerColor = ObsidianSurfaceElevated
+                                unfocusedBorderColor = GlassBorderBright,
+                                focusedContainerColor = GlassSurfaceElevated,
+                                unfocusedContainerColor = GlassSurfaceElevated
                             ),
                             modifier = Modifier
                                 .menuAnchor(MenuAnchorType.PrimaryNotEditable)
@@ -432,7 +504,7 @@ fun SettingsScreen(
                         ExposedDropdownMenu(
                             expanded = modelMenuExpanded,
                             onDismissRequest = { modelMenuExpanded = false },
-                            containerColor = ObsidianSurfaceElevated
+                            containerColor = GlassSurfaceHighest
                         ) {
                             if (discoveredModels.isNotEmpty()) {
                                 DropdownMenuItem(
@@ -469,7 +541,7 @@ fun SettingsScreen(
                                         }
                                     )
                                 }
-                                HorizontalDivider(color = ObsidianBorder)
+                                HorizontalDivider(color = GlassBorderSubtle)
                             }
 
                             ModelPreset.entries.forEach { preset ->
@@ -524,12 +596,12 @@ fun SettingsScreen(
                                     )
                                 },
                                 singleLine = true,
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                    unfocusedBorderColor = ObsidianBorder,
-                                    focusedContainerColor = ObsidianSurfaceElevated,
-                                    unfocusedContainerColor = ObsidianSurfaceElevated
+                                    unfocusedBorderColor = GlassBorderBright,
+                                    focusedContainerColor = GlassSurfaceElevated,
+                                    unfocusedContainerColor = GlassSurfaceElevated
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -539,10 +611,9 @@ fun SettingsScreen(
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
-                    HorizontalDivider(color = ObsidianBorderSubtle)
+                    HorizontalDivider(color = GlassBorderSubtle)
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Target Language (Locked)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -562,9 +633,9 @@ fun SettingsScreen(
                             )
                         }
                         Surface(
-                            color = ObsidianSurfaceElevated,
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, ObsidianBorder)
+                            color = GlassSurfaceElevated,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, GlassBorderBright)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -587,10 +658,9 @@ fun SettingsScreen(
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
-                    HorizontalDivider(color = ObsidianBorderSubtle)
+                    HorizontalDivider(color = GlassBorderSubtle)
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // Toggle: Translate Sound Effects (SFX)
                     SettingsToggleRow(
                         title = stringResource(R.string.settings_sfx_title),
                         subtitle = stringResource(R.string.settings_sfx_subtitle),
@@ -600,10 +670,9 @@ fun SettingsScreen(
                     )
 
                     Spacer(modifier = Modifier.height(10.dp))
-                    HorizontalDivider(color = ObsidianBorderSubtle)
+                    HorizontalDivider(color = GlassBorderSubtle)
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // Toggle: Auto-Retry on Rate Limit (429)
                     SettingsToggleRow(
                         title = stringResource(R.string.settings_retry_title),
                         subtitle = stringResource(R.string.settings_retry_subtitle),
@@ -614,10 +683,10 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. Check for Updates (Live GitHub Release Checker)
+            // 3. Direct In-App Updater (Downloads & Installs Inside KomaTL)
             item(key = "updates_section") {
                 val upToDateTemplate = stringResource(R.string.settings_update_up_to_date, BuildConfig.VERSION_NAME)
-                SettingsCard {
+                GlassCard(shape = RoundedCornerShape(22.dp), contentPadding = 16.dp) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -641,7 +710,7 @@ fun SettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Installed version v${BuildConfig.VERSION_NAME}",
+                                    text = "Installed version v${BuildConfig.VERSION_NAME} • In-app updates",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -657,8 +726,12 @@ fun SettingsScreen(
                                 scope.launch {
                                     when (val result = updateChecker.checkForUpdates()) {
                                         is UpdateCheckResult.UpdateAvailable -> {
+                                            downloadedApkFile = null
+                                            apkDownloadProgress = null
+                                            needsInstallPermission = false
+                                            updateDialogError = null
                                             availableUpdate = result.info
-                                            updateStatusText = "New release v${result.info.latestVersion} available"
+                                            updateStatusText = "New release v${result.info.latestVersion} ready to install in-app"
                                             updateStatusIsError = false
                                         }
 
@@ -677,7 +750,7 @@ fun SettingsScreen(
                                 }
                             },
                             enabled = !isCheckingUpdates,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
                             modifier = Modifier.testTag("settings_check_updates_button")
                         ) {
@@ -715,7 +788,7 @@ fun SettingsScreen(
 
             // 4. About Card + Developer Credit Card
             item(key = "about_section") {
-                SettingsCard {
+                GlassCard(shape = RoundedCornerShape(22.dp), contentPadding = 16.dp) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Image(
                             painter = painterResource(id = R.drawable.ic_komatl_fg_1796767642541),
@@ -736,7 +809,7 @@ fun SettingsScreen(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Surface(
                                     color = MaterialTheme.colorScheme.primaryContainer,
-                                    shape = RoundedCornerShape(6.dp)
+                                    shape = RoundedCornerShape(8.dp)
                                 ) {
                                     Text(
                                         text = "v${BuildConfig.VERSION_NAME}",
@@ -757,11 +830,10 @@ fun SettingsScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Dedicated Developer Credit Card
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = ObsidianSurfaceElevated,
-                        border = BorderStroke(1.dp, ObsidianBorder),
+                        shape = RoundedCornerShape(16.dp),
+                        color = GlassSurfaceElevated,
+                        border = BorderStroke(1.dp, glassBorderBrush()),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("developer_credit_card")
@@ -773,7 +845,7 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Surface(
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
                                 shape = CircleShape,
                                 modifier = Modifier.size(40.dp)
                             ) {
@@ -804,10 +876,6 @@ fun SettingsScreen(
                     }
                 }
             }
-
-            item(key = "settings_bottom_spacer") {
-                Spacer(modifier = Modifier.height(24.dp))
-            }
         }
     }
 
@@ -821,12 +889,18 @@ fun SettingsScreen(
         )
     }
 
+    // In-App Update Downloader & Installer Dialog (Zero Chrome / Zero GitHub redirect!)
     availableUpdate?.let { updateInfo ->
         AlertDialog(
-            onDismissRequest = { availableUpdate = null },
-            containerColor = ObsidianSurfaceElevated,
+            onDismissRequest = {
+                if (!isDownloadingApk) {
+                    availableUpdate = null
+                }
+            },
+            containerColor = GlassSurfaceHighest,
             titleContentColor = MaterialTheme.colorScheme.onSurface,
             textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            shape = RoundedCornerShape(26.dp),
             title = {
                 Column {
                     Text(
@@ -846,65 +920,227 @@ fun SettingsScreen(
                 }
             },
             text = {
-                Text(
-                    text = updateInfo.releaseNotes.ifBlank {
-                        "A newer release of KomaTL is available on GitHub Releases."
-                    },
-                    style = MaterialTheme.typography.bodyMedium
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = updateInfo.releaseNotes.ifBlank {
+                            "A newer release of KomaTL is ready to download and install right inside the app."
+                        },
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+
+                    if (isDownloadingApk) {
+                        val prog = apkDownloadProgress
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_update_downloading),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                if (prog != null && prog.percent >= 0) {
+                                    Text(
+                                        text = "${prog.percent}%",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                            if (prog != null && prog.percent >= 0) {
+                                val animatedPct by animateFloatAsState(
+                                    targetValue = (prog.percent / 100f).coerceIn(0f, 1f),
+                                    animationSpec = spring(stiffness = Spring.StiffnessLow),
+                                    label = "ApkDownloadPct"
+                                )
+                                LinearProgressIndicator(
+                                    progress = { animatedPct },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(7.dp)
+                                        .clip(RoundedCornerShape(4.dp)),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = GlassSurface,
+                                    strokeCap = StrokeCap.Round
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(7.dp)
+                                        .clip(RoundedCornerShape(4.dp)),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = GlassSurface,
+                                    strokeCap = StrokeCap.Round
+                                )
+                            }
+                            if (prog != null && prog.downloadedBytes > 0) {
+                                val dlMb = prog.downloadedBytes / (1024f * 1024f)
+                                val sizeLabel = if (prog.totalBytes > 0) {
+                                    val totMb = prog.totalBytes / (1024f * 1024f)
+                                    String.format(Locale.US, "%.1f MB / %.1f MB", dlMb, totMb)
+                                } else {
+                                    String.format(Locale.US, "%.1f MB downloaded", dlMb)
+                                }
+                                Text(
+                                    text = sizeLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    if (needsInstallPermission) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, AuroraTeal.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_update_permission_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+
+                    updateDialogError?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CoralError
+                        )
+                    }
+                }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        try {
-                            uriHandler.openUri(updateInfo.downloadUrl)
-                        } catch (_: Exception) {
-                            Toast.makeText(
-                                context,
-                                "Open GitHub Releases to download v${updateInfo.latestVersion}",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                val readyApk = downloadedApkFile
+                when {
+                    isDownloadingApk -> {
+                        Button(
+                            onClick = {},
+                            enabled = false,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(15.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Downloading…")
                         }
-                        availableUpdate = null
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier.testTag("dialog_download_update_button")
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_update_download),
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    }
+
+                    readyApk != null && readyApk.exists() && needsInstallPermission -> {
+                        Button(
+                            onClick = {
+                                unknownSourcesLauncher.launch(
+                                    updateChecker.createUnknownSourcesIntent(context)
+                                )
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("dialog_allow_install_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_update_allow_install),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    readyApk != null && readyApk.exists() -> {
+                        Button(
+                            onClick = { triggerApkInstall(readyApk) },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("dialog_install_update_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_update_install_now),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    else -> {
+                        Button(
+                            onClick = {
+                                if (isDownloadingApk) return@Button
+                                isDownloadingApk = true
+                                updateDialogError = null
+                                apkDownloadProgress = ApkDownloadProgress(0L, -1L, -1)
+                                downloadJob = scope.launch {
+                                    when (
+                                        val res = updateChecker.downloadApk(
+                                            context = context,
+                                            updateInfo = updateInfo,
+                                            onProgress = { p -> apkDownloadProgress = p }
+                                        )
+                                    ) {
+                                        is ApkDownloadResult.Success -> {
+                                            isDownloadingApk = false
+                                            downloadedApkFile = res.apkFile
+                                            triggerApkInstall(res.apkFile)
+                                        }
+
+                                        is ApkDownloadResult.Error -> {
+                                            isDownloadingApk = false
+                                            updateDialogError = res.message
+                                        }
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("dialog_download_update_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.settings_update_download),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { availableUpdate = null }) {
-                    Text(stringResource(R.string.settings_update_later))
+                TextButton(
+                    onClick = {
+                        downloadJob?.cancel()
+                        downloadJob = null
+                        isDownloadingApk = false
+                        availableUpdate = null
+                    }
+                ) {
+                    Text(
+                        text = if (isDownloadingApk) {
+                            stringResource(R.string.library_cancel)
+                        } else {
+                            stringResource(R.string.settings_update_later)
+                        }
+                    )
                 }
             }
         )
-    }
-}
-
-@Composable
-private fun SettingsCard(
-    content: @Composable () -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-        border = BorderStroke(1.dp, ObsidianBorder)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-        ) {
-            content()
-        }
     }
 }
 
@@ -920,9 +1156,9 @@ private fun ApiKeyRowItem(
     onDelete: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = ObsidianSurfaceElevated,
-        border = BorderStroke(1.dp, ObsidianBorder),
+        shape = RoundedCornerShape(14.dp),
+        color = GlassSurfaceElevated,
+        border = BorderStroke(1.dp, glassBorderBrush()),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("api_key_row_${entry.id}")
@@ -936,9 +1172,9 @@ private fun ApiKeyRowItem(
                     color = if (index == 0) {
                         MaterialTheme.colorScheme.primaryContainer
                     } else {
-                        ObsidianSurface
+                        GlassSurface
                     },
-                    shape = RoundedCornerShape(6.dp)
+                    shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
                         text = if (index == 0) "#1 PRIMARY" else "#${index + 1}",
@@ -1055,10 +1291,10 @@ private fun SettingsToggleRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
+                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                 checkedTrackColor = MaterialTheme.colorScheme.primary,
-                uncheckedTrackColor = ObsidianSurfaceElevated,
-                uncheckedBorderColor = ObsidianBorder
+                uncheckedTrackColor = GlassSurfaceElevated,
+                uncheckedBorderColor = GlassBorderBright
             ),
             modifier = Modifier.testTag(testTag)
         )
@@ -1076,9 +1312,10 @@ private fun AddApiKeyDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = ObsidianSurfaceElevated,
+        containerColor = GlassSurfaceHighest,
         titleContentColor = MaterialTheme.colorScheme.onSurface,
         textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        shape = RoundedCornerShape(24.dp),
         title = {
             Text(
                 text = stringResource(R.string.settings_key_dialog_title),
@@ -1092,7 +1329,7 @@ private fun AddApiKeyDialog(
                     onValueChange = { labelText = it },
                     label = { Text(stringResource(R.string.settings_key_label_hint)) },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("dialog_api_key_label_input")
@@ -1116,7 +1353,7 @@ private fun AddApiKeyDialog(
                             )
                         }
                     },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("dialog_api_key_value_input")
@@ -1129,11 +1366,12 @@ private fun AddApiKeyDialog(
                 enabled = apiKeyText.trim().isNotEmpty(),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = Color.White
+                    contentColor = MaterialTheme.colorScheme.onPrimary
                 ),
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.testTag("dialog_save_api_key_button")
             ) {
-                Text(stringResource(R.string.settings_key_save), fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.settings_key_save), fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
