@@ -1,6 +1,6 @@
 {
-  "latestVersion": "1.0.0",
-  "latestVersionCode": 1,
-  "releaseNotes": "- Initial KomaTL release\n- Unlimited English manga translation via Gemini API\n- Supports .cbz, .zip, .cbr/.rar, .pdf, and Gallery images\n- In-app reader with press-and-hold original peek & .cbz export",
+  "latestVersion": "1.1.0",
+  "latestVersionCode": 2,
+  "releaseNotes": "- Upgraded manga typesetting with bold ALL-CAPS Comic Neue dialogue & Bangers SFX\n- Added border-respecting flood-fill cleaner that preserves pink, blue, cream, white, and dark bubble colors\n- Eliminated mid-word line breaks for clean full-word manga dialogue\n- Added live Detect Models button in Settings to fetch models enabled on your Gemini API key\n- Improved Gemini 3.5/3.8/4 compatibility with anime-safe safety settings and thinking-part filtering",
   "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/latest"
 }
