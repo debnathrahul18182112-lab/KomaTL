@@ -70,6 +70,7 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.launch
 
 private const val GROQ_KEYS_URL = "https://console.groq.com/keys"
+private const val CLOUDFLARE_DASH_URL = "https://dash.cloudflare.com/"
 private const val SARVAM_KEYS_URL = "https://dashboard.sarvam.ai/"
 private const val OPENROUTER_KEYS_URL = "https://openrouter.ai/keys"
 
@@ -77,6 +78,7 @@ private const val OPENROUTER_KEYS_URL = "https://openrouter.ai/keys"
 internal fun BackupAiKeysCard(
     settings: AppSettings,
     onSaveGroqApiKey: (String) -> Unit,
+    onSaveCloudflareConfig: (accountId: String, apiToken: String) -> Unit,
     onSaveSarvamApiKey: (String) -> Unit,
     onSaveOpenRouterApiKey: (String) -> Unit,
     onOfflineFallbackChange: (Boolean) -> Unit
@@ -87,9 +89,12 @@ internal fun BackupAiKeysCard(
     val offlineTranslator = remember { OfflineMlKitTranslator() }
 
     var groqDraft by remember { mutableStateOf(settings.groqApiKey) }
+    var cloudflareAccountIdDraft by remember { mutableStateOf(settings.cloudflareAccountId) }
+    var cloudflareApiTokenDraft by remember { mutableStateOf(settings.cloudflareApiToken) }
     var sarvamDraft by remember { mutableStateOf(settings.sarvamApiKey) }
     var openRouterDraft by remember { mutableStateOf(settings.openRouterApiKey) }
     var showGroqKey by remember { mutableStateOf(false) }
+    var showCloudflareToken by remember { mutableStateOf(false) }
     var showSarvamKey by remember { mutableStateOf(false) }
     var showOpenRouterKey by remember { mutableStateOf(false) }
 
@@ -103,6 +108,16 @@ internal fun BackupAiKeysCard(
 
     LaunchedEffect(settings.groqApiKey) {
         if (groqDraft != settings.groqApiKey) groqDraft = settings.groqApiKey
+    }
+    LaunchedEffect(settings.cloudflareAccountId) {
+        if (cloudflareAccountIdDraft != settings.cloudflareAccountId) {
+            cloudflareAccountIdDraft = settings.cloudflareAccountId
+        }
+    }
+    LaunchedEffect(settings.cloudflareApiToken) {
+        if (cloudflareApiTokenDraft != settings.cloudflareApiToken) {
+            cloudflareApiTokenDraft = settings.cloudflareApiToken
+        }
     }
     LaunchedEffect(settings.sarvamApiKey) {
         if (sarvamDraft != settings.sarvamApiKey) sarvamDraft = settings.sarvamApiKey
@@ -160,6 +175,33 @@ internal fun BackupAiKeysCard(
                     uriHandler.openUri(GROQ_KEYS_URL)
                 } catch (_: Exception) {
                     Toast.makeText(context, "Visit console.groq.com/keys", Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+        HorizontalDivider(color = GlassBorderSubtle)
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Cloudflare Workers AI (Account ID + Masked API Token)
+        CloudflareCredentialsSection(
+            accountId = cloudflareAccountIdDraft,
+            apiToken = cloudflareApiTokenDraft,
+            isSaved = settings.hasCloudflareConfig &&
+                cloudflareAccountIdDraft.trim() == settings.cloudflareAccountId &&
+                cloudflareApiTokenDraft.trim() == settings.cloudflareApiToken,
+            isTokenVisible = showCloudflareToken,
+            onAccountIdChange = { cloudflareAccountIdDraft = it },
+            onApiTokenChange = { cloudflareApiTokenDraft = it },
+            onToggleTokenVisible = { showCloudflareToken = !showCloudflareToken },
+            onSave = {
+                onSaveCloudflareConfig(cloudflareAccountIdDraft, cloudflareApiTokenDraft)
+            },
+            onOpenDashboard = {
+                try {
+                    uriHandler.openUri(CLOUDFLARE_DASH_URL)
+                } catch (_: Exception) {
+                    Toast.makeText(context, "Visit dash.cloudflare.com", Toast.LENGTH_SHORT).show()
                 }
             }
         )
@@ -625,3 +667,193 @@ private fun BackupKeyInputSection(
         }
     }
 }
+
+@Composable
+private fun CloudflareCredentialsSection(
+    accountId: String,
+    apiToken: String,
+    isSaved: Boolean,
+    isTokenVisible: Boolean,
+    onAccountIdChange: (String) -> Unit,
+    onApiTokenChange: (String) -> Unit,
+    onToggleTokenVisible: () -> Unit,
+    onSave: () -> Unit,
+    onOpenDashboard: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(R.string.settings_cloudflare_section_label),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            if (isSaved) {
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    color = EmeraldContainer,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.45f))
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = EmeraldSuccess,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.settings_key_saved_badge),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldSuccess
+                        )
+                    }
+                }
+            }
+        }
+
+        // Plain-text Cloudflare Account ID
+        OutlinedTextField(
+            value = accountId,
+            onValueChange = onAccountIdChange,
+            label = {
+                Text(
+                    text = stringResource(R.string.settings_cloudflare_account_id_label),
+                    style = MaterialTheme.typography.labelMedium
+                )
+            },
+            placeholder = {
+                Text(
+                    text = stringResource(R.string.settings_cloudflare_account_id_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = JetBrainsMonoFontFamily
+                )
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = GlassBorderBright,
+                focusedContainerColor = GlassSurfaceElevated,
+                unfocusedContainerColor = GlassSurfaceElevated
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_cloudflare_account_id_input")
+        )
+
+        // Masked Cloudflare API Token
+        OutlinedTextField(
+            value = apiToken,
+            onValueChange = onApiTokenChange,
+            label = {
+                Text(
+                    text = stringResource(R.string.settings_cloudflare_token_label),
+                    style = MaterialTheme.typography.labelMedium
+                )
+            },
+            placeholder = {
+                Text(
+                    text = stringResource(R.string.settings_cloudflare_token_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = JetBrainsMonoFontFamily
+                )
+            },
+            supportingText = {
+                Text(
+                    text = stringResource(R.string.settings_cloudflare_token_helper),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            singleLine = true,
+            visualTransformation = if (isTokenVisible) {
+                VisualTransformation.None
+            } else {
+                PasswordVisualTransformation()
+            },
+            trailingIcon = {
+                IconButton(onClick = onToggleTokenVisible) {
+                    Icon(
+                        imageVector = if (isTokenVisible) {
+                            Icons.Default.VisibilityOff
+                        } else {
+                            Icons.Default.Visibility
+                        },
+                        contentDescription = stringResource(R.string.cd_toggle_key_visibility),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            },
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = GlassBorderBright,
+                focusedContainerColor = GlassSurfaceElevated,
+                unfocusedContainerColor = GlassSurfaceElevated
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_cloudflare_api_token_input")
+        )
+
+        Button(
+            onClick = onSave,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("settings_cloudflare_save_button")
+        ) {
+            Text(
+                text = stringResource(R.string.settings_cloudflare_save_cta),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        Surface(
+            onClick = onOpenDashboard,
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+            border = BorderStroke(1.dp, AuroraTeal.copy(alpha = 0.28f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_cloudflare_link")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_cloudflare_link_action),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+

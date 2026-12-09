@@ -22,6 +22,7 @@ class TranslationOrchestrator {
     private val ocrDetector = JapaneseOcrDetector()
     private val geminiTranslator = GeminiMangaTranslator()
     private val groqTranslator = GroqOcrTranslator()
+    private val cloudflareTranslator = CloudflareOcrTranslator()
     private val sarvamTranslator = SarvamOcrTranslator()
     private val openRouterTranslator = OpenRouterVisionTranslator(geminiTranslator)
     private val offlineTranslator = OfflineMlKitTranslator()
@@ -78,6 +79,16 @@ class TranslationOrchestrator {
                 )
             }
 
+            TranslationEngineMode.CLOUDFLARE_OCR -> {
+                cloudflareTranslator.translateBlocks(
+                    ocrBlocks = ocrBlocks,
+                    accountId = settings.cloudflareAccountId,
+                    apiToken = settings.cloudflareApiToken,
+                    translateSfx = settings.translateSfx,
+                    onStatusUpdate = { status -> onStatusUpdate(status, 0) }
+                )
+            }
+
             TranslationEngineMode.SARVAM_OCR -> {
                 sarvamTranslator.translateBlocks(
                     ocrBlocks = ocrBlocks,
@@ -124,6 +135,7 @@ class TranslationOrchestrator {
         onStatusUpdate: (status: String, activeGeminiKeyIndex: Int) -> Unit
     ): PageTranslationResult {
         val hasBackupTier = settings.hasGroqKey ||
+            settings.hasCloudflareConfig ||
             settings.hasSarvamKey ||
             settings.hasOpenRouterKey ||
             settings.enableOfflineFallback
@@ -180,7 +192,27 @@ class TranslationOrchestrator {
             }
         }
 
-        // Tier 3: Sarvam.ai Token Factory (Gemma 4 OCR + LLM -> DeepSeek V4.1 Flash fallback)
+        // Tier 3: Cloudflare Workers AI (10,000 free Neurons/day, gpt-oss-20b -> gpt-oss-120b)
+        if (settings.hasCloudflareConfig) {
+            triedAnyCloud = true
+            onStatusUpdate("Switching to Cloudflare Workers AI...", safeGeminiIdx)
+            val cloudflareResult = cloudflareTranslator.translateBlocks(
+                ocrBlocks = ocrBlocks,
+                accountId = settings.cloudflareAccountId,
+                apiToken = settings.cloudflareApiToken,
+                translateSfx = settings.translateSfx,
+                onStatusUpdate = { status -> onStatusUpdate(status, safeGeminiIdx) }
+            )
+            when (cloudflareResult) {
+                is PageTranslationResult.Success -> return cloudflareResult
+                is PageTranslationResult.Failure -> {
+                    lastFailure = cloudflareResult
+                    if (cloudflareResult.isTransientError) sawAnyTransient = true
+                }
+            }
+        }
+
+        // Tier 4: Sarvam.ai Token Factory (Gemma 4 OCR + LLM -> DeepSeek V4.1 Flash fallback)
         if (settings.hasSarvamKey) {
             triedAnyCloud = true
             onStatusUpdate("Switching to Sarvam.ai (Gemma 4)...", safeGeminiIdx)

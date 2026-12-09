@@ -1,7 +1,7 @@
 {
-  "latestVersion": "2.1.1",
-  "latestVersionCode": 16,
-  "releaseNotes": "- Fixed Offline ML Kit Japanese-to-English model downloads over 4G/5G Mobile Data as well as Wi-Fi with clean cancellable coroutine task handling and RemoteModelManager status checks\n- Added full ML Kit Translate, Vision, and Common R8/ProGuard keep rules so release builds never strip offline translation internals\n- Cleaned vertical Japanese OCR line breaks before offline translation and added a 1-tap Download Offline Model (~30MB) button with live status in Settings",
-  "apkUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v2.1.1/KomaTL-v2.1.1.apk",
-  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v2.1.1/KomaTL-v2.1.1.apk"
+  "latestVersion": "2.2.0",
+  "latestVersionCode": 17,
+  "releaseNotes": "- Added Cloudflare Workers AI (10,000 free Neurons/day) as an optional backup AI provider using @cf/openai/gpt-oss-20b with automatic fallback to @cf/openai/gpt-oss-120b\n- Added Cloudflare Account ID & masked API Token inputs inside Backup AI Keys in Settings, plus a dedicated Cloudflare Workers AI Engine Mode option\n- Slotted Cloudflare Workers AI into Auto Fallback Chain right after GroqCloud (Gemini → Groq → Cloudflare → Sarvam.ai → OpenRouter → Offline ML Kit)",
+  "apkUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v2.2.0/KomaTL-v2.2.0.apk",
+  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v2.2.0/KomaTL-v2.2.0.apk"
 }

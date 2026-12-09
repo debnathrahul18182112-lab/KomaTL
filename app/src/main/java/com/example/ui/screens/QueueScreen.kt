@@ -533,6 +533,8 @@ private fun EngineStatusBanner(
             "100% Offline ML Kit Ready • Unlimited"
         settings.engineMode == TranslationEngineMode.GROQ_OCR ->
             "GroqCloud Fast OCR + LLM Ready"
+        settings.engineMode == TranslationEngineMode.CLOUDFLARE_OCR ->
+            "Cloudflare Workers AI Ready (10K Neurons/day)"
         settings.engineMode == TranslationEngineMode.SARVAM_OCR ->
             "Sarvam.ai (Gemma 4 OCR + LLM) Ready"
         settings.engineMode == TranslationEngineMode.OPENROUTER_VISION ->
@@ -547,6 +549,7 @@ private fun EngineStatusBanner(
             val activeTiers = buildList {
                 if (settings.hasGeminiKey) add("${settings.apiKeys.size} Gemini")
                 if (settings.hasGroqKey) add("Groq")
+                if (settings.hasCloudflareConfig) add("Cloudflare")
                 if (settings.hasSarvamKey) add("Sarvam")
                 if (settings.hasOpenRouterKey) add("OpenRouter")
                 if (settings.enableOfflineFallback) add("Offline ML Kit")
@@ -558,9 +561,9 @@ private fun EngineStatusBanner(
     val subtitleText = when {
         !isReady -> settings.missingEngineRequirementMessage
         settings.engineMode == TranslationEngineMode.AUTO_CHAIN && !settings.hasGeminiKey &&
-            !settings.hasGroqKey && !settings.hasSarvamKey && !settings.hasOpenRouterKey &&
-            settings.enableOfflineFallback ->
-            "No cloud keys set — translating offline via ML Kit (add Gemini/Groq/Sarvam/OpenRouter keys in Settings for cloud AI)."
+            !settings.hasGroqKey && !settings.hasCloudflareConfig && !settings.hasSarvamKey &&
+            !settings.hasOpenRouterKey && settings.enableOfflineFallback ->
+            "No cloud keys set — translating offline via ML Kit (add Gemini/Groq/Cloudflare/Sarvam/OpenRouter keys in Settings for cloud AI)."
         else -> null
     }
 

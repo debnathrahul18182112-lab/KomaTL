@@ -510,6 +510,25 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateCloudflareConfig(rawAccountId: String, rawApiToken: String) {
+        val cleanedId = rawAccountId.trim()
+        val cleanedToken = rawApiToken.trim()
+        val updated = settingsRepository.updateCloudflareConfig(cleanedId, cleanedToken)
+        TranslationQueueManager.clearError()
+        _uiState.update { it.copy(settings = updated) }
+        viewModelScope.launch {
+            val msg = when {
+                cleanedId.isEmpty() && cleanedToken.isEmpty() ->
+                    "Cloudflare Workers AI credentials cleared"
+                cleanedId.isNotEmpty() && cleanedToken.isNotEmpty() ->
+                    "Cloudflare Workers AI credentials saved locally"
+                else ->
+                    "Saved — add both Account ID and API Token to activate Cloudflare Workers AI"
+            }
+            _events.emit(KomaUiEvent.ShowSnackbar(msg))
+        }
+    }
+
     fun updateSarvamApiKey(rawKey: String) {
         val cleaned = rawKey.trim()
         val updated = settingsRepository.updateSarvamApiKey(cleaned)

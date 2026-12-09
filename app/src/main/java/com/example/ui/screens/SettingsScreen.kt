@@ -139,6 +139,7 @@ fun SettingsScreen(
     onSelectEngineMode: (TranslationEngineMode) -> Unit,
     onSelectThemePreset: (AppThemePreset) -> Unit,
     onSaveGroqApiKey: (String) -> Unit,
+    onSaveCloudflareConfig: (accountId: String, apiToken: String) -> Unit,
     onSaveSarvamApiKey: (String) -> Unit,
     onSaveOpenRouterApiKey: (String) -> Unit,
     onOfflineFallbackChange: (Boolean) -> Unit,
@@ -419,11 +420,12 @@ fun SettingsScreen(
                 }
             }
 
-            // 1b. Backup AI Keys (GroqCloud, Sarvam.ai, OpenRouter Vision, Offline ML Kit Fallback)
+            // 1b. Backup AI Keys (GroqCloud, Cloudflare Workers AI, Sarvam.ai, OpenRouter Vision, Offline ML Kit)
             item(key = "backup_ai_keys_section") {
                 BackupAiKeysCard(
                     settings = settings,
                     onSaveGroqApiKey = onSaveGroqApiKey,
+                    onSaveCloudflareConfig = onSaveCloudflareConfig,
                     onSaveSarvamApiKey = onSaveSarvamApiKey,
                     onSaveOpenRouterApiKey = onSaveOpenRouterApiKey,
                     onOfflineFallbackChange = onOfflineFallbackChange

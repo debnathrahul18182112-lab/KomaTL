@@ -30,6 +30,8 @@ class SettingsRepository(context: Context) {
         private const val KEY_LAST_SYNC_AT = "shared_last_sync_at"
         private const val KEY_ENGINE_MODE = "translation_engine_mode"
         private const val KEY_GROQ_API_KEY = "backup_groq_api_key"
+        private const val KEY_CLOUDFLARE_ACCOUNT_ID = "backup_cloudflare_account_id"
+        private const val KEY_CLOUDFLARE_API_TOKEN = "backup_cloudflare_api_token"
         private const val KEY_SARVAM_API_KEY = "backup_sarvam_api_key"
         private const val KEY_OPENROUTER_API_KEY = "backup_openrouter_api_key"
         private const val KEY_OFFLINE_FALLBACK = "enable_offline_mlkit_fallback"
@@ -61,6 +63,8 @@ class SettingsRepository(context: Context) {
         val engineMode = TranslationEngineMode.fromStored(prefs.getString(KEY_ENGINE_MODE, null))
         val themePreset = AppThemePreset.fromStored(prefs.getString(KEY_APP_THEME, null))
         val groqApiKey = prefs.getString(KEY_GROQ_API_KEY, "").orEmpty()
+        val cloudflareAccountId = prefs.getString(KEY_CLOUDFLARE_ACCOUNT_ID, "").orEmpty()
+        val cloudflareApiToken = prefs.getString(KEY_CLOUDFLARE_API_TOKEN, "").orEmpty()
         val sarvamApiKey = prefs.getString(KEY_SARVAM_API_KEY, "").orEmpty()
         val openRouterApiKey = prefs.getString(KEY_OPENROUTER_API_KEY, "").orEmpty()
         val enableOfflineFallback = prefs.getBoolean(KEY_OFFLINE_FALLBACK, true)
@@ -78,6 +82,8 @@ class SettingsRepository(context: Context) {
             themePreset = themePreset,
             engineMode = engineMode,
             groqApiKey = groqApiKey,
+            cloudflareAccountId = cloudflareAccountId,
+            cloudflareApiToken = cloudflareApiToken,
             sarvamApiKey = sarvamApiKey,
             openRouterApiKey = openRouterApiKey,
             enableOfflineFallback = enableOfflineFallback,
@@ -171,6 +177,14 @@ class SettingsRepository(context: Context) {
 
     fun updateGroqApiKey(apiKey: String): AppSettings {
         prefs.edit().putString(KEY_GROQ_API_KEY, apiKey.trim()).apply()
+        return loadSettings()
+    }
+
+    fun updateCloudflareConfig(accountId: String, apiToken: String): AppSettings {
+        prefs.edit()
+            .putString(KEY_CLOUDFLARE_ACCOUNT_ID, accountId.trim())
+            .putString(KEY_CLOUDFLARE_API_TOKEN, apiToken.trim())
+            .apply()
         return loadSettings()
     }
 
