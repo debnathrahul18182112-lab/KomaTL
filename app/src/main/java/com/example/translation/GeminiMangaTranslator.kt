@@ -13,7 +13,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -29,7 +31,12 @@ data class TranslatedBubble(
     val xmax: Int,
     val text: String,
     val isSfx: Boolean,
-    val shape: String = "oval"
+    val shape: String = "oval",
+    val id: Int = -1,
+    val ocrYmin: Int? = null,
+    val ocrXmin: Int? = null,
+    val ocrYmax: Int? = null,
+    val ocrXmax: Int? = null
 )
 
 data class DiscoveredModel(
@@ -55,9 +62,11 @@ sealed interface PageTranslationResult {
 }
 
 /**
- * Gemini Vision REST translator using standard HttpURLConnection and org.json.
- * Supports AQ.* and AIza* Google AI Studio keys, live model discovery, anime-safe BLOCK_NONE
- * safety settings, thinking-part filtering, multi-key rotation, and 429 exponential backoff.
+ * Hybrid On-Device Japanese OCR + Gemini Vision REST translator using standard HttpURLConnection
+ * and org.json. Runs ML Kit Japanese OCR first to anchor exact glyph pixel boxes, sends the manga
+ * page + numbered OCR blocks to Gemini for contextual translation and box_2d refinement, and
+ * supports AQ.* and AIza* Google AI Studio keys, live model discovery, anime-safe BLOCK_NONE
+ * safety settings, thinking-part filtering, 503 high-demand auto-fallback, and 429 key rotation.
  */
 class GeminiMangaTranslator {
 
@@ -71,6 +80,8 @@ class GeminiMangaTranslator {
         private val BACKOFF_SECONDS = intArrayOf(5, 10, 20, 30, 30)
         private val OVERLOAD_BACKOFF_SECONDS = intArrayOf(3, 6)
     }
+
+    private val ocrDetector = JapaneseOcrDetector()
 
     /**
      * Queries Google's /v1beta/models endpoint using the user's API key to return the exact
@@ -173,13 +184,21 @@ class GeminiMangaTranslator {
             return@withContext PageTranslationResult.Failure("Source page image is missing.")
         }
 
+        val totalKeys = apiKeys.size
+        var currentKeyIdx = startingKeyIndex.floorMod(totalKeys)
+
         val requestedModelId = modelId.trim().ifEmpty { DEFAULT_MODEL_ID }
         var activeModelId = requestedModelId
         var hasFallenBackToLite = activeModelId.equals(FALLBACK_MODEL_ID, ignoreCase = true)
 
+        // Stage 1: On-device ML Kit Japanese OCR to anchor exact pixel bounding boxes
+        onStatusUpdate("Scanning Japanese text (OCR)…", currentKeyIdx)
+        val ocrBlocks = ocrDetector.detectBlocks(imageFile)
+        ensureActive()
+
         val base64Image = try {
             encodeDownscaledJpegBase64(imageFile)
-        } catch (e: OutOfMemoryError) {
+        } catch (_: OutOfMemoryError) {
             return@withContext PageTranslationResult.Failure("Image is too large to decode safely.")
         } catch (e: Exception) {
             return@withContext PageTranslationResult.Failure(
@@ -187,9 +206,7 @@ class GeminiMangaTranslator {
             )
         }
 
-        val requestPayload = buildRequestJson(base64Image, translateSfx)
-        val totalKeys = apiKeys.size
-        var currentKeyIdx = startingKeyIndex.floorMod(totalKeys)
+        val requestPayload = buildRequestJson(base64Image, translateSfx, ocrBlocks)
         var retryRound = 0
         var overloadRound = 0
 
@@ -219,7 +236,7 @@ class GeminiMangaTranslator {
 
                 when (httpResult) {
                     is HttpCallResult.Success -> {
-                        val bubbles = parseBubblesFromResponse(httpResult.responseBody)
+                        val bubbles = parseBubblesFromResponse(httpResult.responseBody, ocrBlocks)
                         return@withContext PageTranslationResult.Success(
                             bubbles = bubbles,
                             usedKeyIndex = keyIdx
@@ -230,7 +247,6 @@ class GeminiMangaTranslator {
                         allKeysRateLimited = false
                         sawServerOverload = true
                         lastErrorMessage = "Model \"$activeModelId\" is experiencing high demand (${httpResult.httpCode})."
-                        // 503 high-demand is model-wide, no need to burn through every key immediately
                         break
                     }
 
@@ -379,37 +395,56 @@ class GeminiMangaTranslator {
         }
     }
 
-    private fun buildRequestJson(base64Jpeg: String, translateSfx: Boolean): String {
+    private fun buildRequestJson(
+        base64Jpeg: String,
+        translateSfx: Boolean,
+        ocrBlocks: List<OcrBlock>
+    ): String {
         val sfxRule = if (translateSfx) {
-            "Also detect major handwritten sound effects (SFX) and set \"isSfx\": true, \"shape\": \"none\". Keep SFX translations short (1-2 words like FWOOO, SLAM, WHOOSH)."
+            "Also include major handwritten sound effects (SFX) with \"isSfx\": true and \"shape\": \"none\". Keep SFX concise (1-2 words such as SLAM, WHOOSH, FWOOO)."
         } else {
-            "Do NOT include handwritten sound effects (SFX / onomatopoeia) — translate ONLY speech bubbles, thought bubbles, narration boxes, and chapter titles."
+            "Do NOT include handwritten sound effects (SFX / onomatopoeia) — omit any OCR block that is purely SFX, and translate ONLY speech bubbles, thought bubbles, shout bubbles, narration boxes, and chapter titles."
+        }
+
+        val ocrSection = if (ocrBlocks.isNotEmpty()) {
+            buildString {
+                appendLine("DETECTED ON-DEVICE JAPANESE OCR BLOCKS (normalized 0..1000 [ymin, xmin, ymax, xmax]):")
+                for (block in ocrBlocks) {
+                    val safeRaw = JSONObject.quote(block.rawText.take(200))
+                    appendLine(
+                        "- id=${block.id}, box_2d=[${block.ymin}, ${block.xmin}, ${block.ymax}, ${block.xmax}], rawText=$safeRaw"
+                    )
+                }
+            }.trimEnd()
+        } else {
+            "DETECTED ON-DEVICE JAPANESE OCR BLOCKS: none detected automatically. Scan every panel on the page carefully from top to bottom, right to left, and use \"id\": -1 for every bubble you find."
         }
 
         val prompt = """
-You are a professional English manga localizer and typesetter producing clean official-quality English manga pages.
-Systematically scan EVERY panel on this page from TOP to BOTTOM, RIGHT to LEFT.
-Detect and translate EVERY SINGLE speech bubble, thought bubble, shout bubble, narration caption box, and chapter title box — DO NOT SKIP ANY BUBBLE (including small bubbles, side bubbles, or short exclamations).
-$sfxRule
+You are a professional English manga localizer and precision typesetter producing official-quality English manga pages.
 
-CRITICAL BOUNDING BOX RULES:
-1. For EVERY speech/thought/shout bubble, "box": [ymin, xmin, ymax, xmax] MUST completely cover ALL Japanese characters and furigana inside that bubble AND span the full clean interior width and height of the bubble (from inner left wall to inner right wall, inner top wall to inner bottom wall — NEVER leave half of a bubble or stray kana outside the box!).
-2. Stay inside the bubble's black outline so you do not cover faces or hair.
+$ocrSection
+
+TASK INSTRUCTIONS:
+1. Review every numbered OCR block above together with the manga page image:
+   a) For EVERY numbered OCR block that contains real dialogue, thought, narration, or (if SFX enabled) sound effects, return its matching "id", its exact refined "box_2d": [ymin, xmin, ymax, xmax] (integers 0..1000) tightly covering ALL Japanese characters AND furigana inside that bubble WITHOUT extending onto character faces, hair, or outside the bubble border, and its natural English translation in "text".
+   b) Omit page numbers, magazine margins, scanlator watermarks, or stray non-text OCR noise completely (do NOT return those IDs).
+   c) Visually inspect EVERY panel from TOP to BOTTOM, RIGHT to LEFT and ALSO add any valid speech bubble, narration box, chapter title, or (if SFX enabled) SFX that OCR missed — set "id": -1 with accurate "box_2d" coordinates tightly covering all Japanese characters and furigana inside that bubble.
+   d) If two OCR blocks split a single speech bubble, combine their full translation under the primary OCR block's "id" and set "box_2d" to tightly cover all Japanese text and furigana inside that bubble (omitting the redundant fragment ID).
+2. $sfxRule
 3. Set "shape" to:
-   - "oval" for normal rounded, oval, cloud, double-lobed, or spiky speech/thought bubbles
+   - "oval" for rounded, oval, cloud, double-lobed, or spiky speech/thought bubbles
    - "rect" for rectangular narration or caption boxes
    - "none" for borderless text floating directly over artwork or sound effects
-4. Merge all vertical columns of text belonging to the SAME single speech bubble into ONE combined bounding box and ONE English translation.
+4. TRANSLATION QUALITY:
+   - Translate into crisp, natural, punchy, idiomatic English manga dialogue (use contractions like WE'VE, CAN'T, YOU'D, WON'T).
+   - Never output robotic literal phrasing, romaji, or translator notes.
+   - Keep dialogue concise and accurate so it fits cleanly inside each speech bubble.
 
-TRANSLATION RULES:
-1. Translate into crisp, natural, punchy, idiomatic English manga dialogue (use natural contractions like WE'VE, CAN'T, YOU'D, WON'T; sound like an official English manga volume).
-2. NEVER output robotic literal phrasing, NEVER output romaji, NEVER output translator notes.
-3. Ignore tiny page numbers, magazine margins, and scanlator watermarks.
-4. Keep English dialogue concise and natural so it typesets cleanly with full words inside each bubble.
-
-Return ONLY a JSON array of objects in this exact schema:
-[{"box": [ymin, xmin, ymax, xmax], "text": "WE'VE FINALLY FOUND YOU.", "isSfx": false, "shape": "oval"}]
-Coordinates must be integers on a normalized 0 to 1000 scale. If the page has no translatable text, return [].
+OUTPUT FORMAT:
+Return ONLY a strict JSON array matching this exact schema:
+[{"id": 1, "box_2d": [ymin, xmin, ymax, xmax], "text": "English text", "isSfx": false, "shape": "oval"}]
+If the page has no translatable text, return [].
         """.trimIndent()
 
         val textPart = JSONObject().put("text", prompt)
@@ -535,9 +570,14 @@ Coordinates must be integers on a normalized 0 to 1000 scale. If the page has no
 
     /**
      * Bulletproof parser that skips thinking parts from Gemini 3.8/4 models, strips accidental
-     * markdown fences, extracts the JSON array safely, clamps coordinates, and drops empty entries.
+     * markdown fences, parses both "box_2d" and "box" keys safely, and unions/anchors every
+     * matched OCR block with its exact ML Kit pixel box so coordinates never drift away from
+     * the actual Japanese characters.
      */
-    internal fun parseBubblesFromResponse(rawResponse: String): List<TranslatedBubble> {
+    internal fun parseBubblesFromResponse(
+        rawResponse: String,
+        ocrBlocks: List<OcrBlock> = emptyList()
+    ): List<TranslatedBubble> {
         if (rawResponse.isBlank()) return emptyList()
 
         val candidateText = try {
@@ -549,7 +589,6 @@ Coordinates must be integers on a normalized 0 to 1000 scale. If the page has no
             buildString {
                 for (i in 0 until parts.length()) {
                     val part = parts.optJSONObject(i) ?: continue
-                    // Skip internal reasoning/thought parts on Gemini 3.8 / 4 thinking models
                     if (part.optBoolean("thought", false)) continue
                     val partText = part.optString("text", "")
                     if (partText.isNotBlank()) {
@@ -562,10 +601,13 @@ Coordinates must be integers on a normalized 0 to 1000 scale. If the page has no
             return emptyList()
         }
 
-        return parseBubblesJsonArray(candidateText)
+        return parseBubblesJsonArray(candidateText, ocrBlocks)
     }
 
-    private fun parseBubblesJsonArray(modelOutput: String): List<TranslatedBubble> {
+    private fun parseBubblesJsonArray(
+        modelOutput: String,
+        ocrBlocks: List<OcrBlock>
+    ): List<TranslatedBubble> {
         var cleaned = modelOutput.trim()
         if (cleaned.isEmpty()) return emptyList()
 
@@ -592,6 +634,18 @@ Coordinates must be integers on a normalized 0 to 1000 scale. If the page has no
             return emptyList()
         }
 
+        val ocrById = ocrBlocks.associateBy { it.id }
+        val claimedOcrIds = mutableSetOf<Int>()
+
+        // Pre-scan explicit IDs so implicit fallback matching never steals an already claimed block
+        for (i in 0 until jsonArray.length()) {
+            val obj = jsonArray.optJSONObject(i) ?: continue
+            val id = obj.optInt("id", -1)
+            if (id > 0 && ocrById.containsKey(id)) {
+                claimedOcrIds.add(id)
+            }
+        }
+
         val results = mutableListOf<TranslatedBubble>()
         for (i in 0 until jsonArray.length()) {
             val obj = jsonArray.optJSONObject(i) ?: continue
@@ -601,46 +655,199 @@ Coordinates must be integers on a normalized 0 to 1000 scale. If the page has no
                 .trim()
             if (text.isEmpty()) continue
 
-            val boxArr = obj.optJSONArray("box") ?: obj.optJSONArray("box_2d") ?: continue
-            if (boxArr.length() < 4) continue
-
-            val rawYMin = boxArr.optDouble(0, Double.NaN)
-            val rawXMin = boxArr.optDouble(1, Double.NaN)
-            val rawYMax = boxArr.optDouble(2, Double.NaN)
-            val rawXMax = boxArr.optDouble(3, Double.NaN)
-            if (rawYMin.isNaN() || rawXMin.isNaN() || rawYMax.isNaN() || rawXMax.isNaN()) continue
-
-            val y1 = rawYMin.roundToInt().coerceIn(0, 1000)
-            val x1 = rawXMin.roundToInt().coerceIn(0, 1000)
-            val y2 = rawYMax.roundToInt().coerceIn(0, 1000)
-            val x2 = rawXMax.roundToInt().coerceIn(0, 1000)
-
-            val ymin = minOf(y1, y2)
-            val ymax = maxOf(y1, y2)
-            val xmin = minOf(x1, x2)
-            val xmax = maxOf(x1, x2)
-
-            if (ymax - ymin < 6 || xmax - xmin < 6) continue
-
+            val id = obj.optInt("id", -1)
             val isSfx = obj.optBoolean("isSfx", false)
             val shape = obj.optString("shape", if (isSfx) "none" else "oval")
                 .lowercase()
                 .takeIf { it in setOf("oval", "rect", "none") }
                 ?: if (isSfx) "none" else "oval"
 
+            val boxArr = obj.optJSONArray("box_2d") ?: obj.optJSONArray("box")
+            val explicitOcr = if (id > 0) ocrById[id] else null
+
+            var gYmin: Int
+            var gXmin: Int
+            var gYmax: Int
+            var gXmax: Int
+
+            if (boxArr != null && boxArr.length() >= 4) {
+                val rawYMin = boxArr.optDouble(0, Double.NaN)
+                val rawXMin = boxArr.optDouble(1, Double.NaN)
+                val rawYMax = boxArr.optDouble(2, Double.NaN)
+                val rawXMax = boxArr.optDouble(3, Double.NaN)
+                if (rawYMin.isNaN() || rawXMin.isNaN() || rawYMax.isNaN() || rawXMax.isNaN()) {
+                    if (explicitOcr == null) continue
+                    gYmin = explicitOcr.ymin
+                    gXmin = explicitOcr.xmin
+                    gYmax = explicitOcr.ymax
+                    gXmax = explicitOcr.xmax
+                } else {
+                    val y1 = rawYMin.roundToInt().coerceIn(0, 1000)
+                    val x1 = rawXMin.roundToInt().coerceIn(0, 1000)
+                    val y2 = rawYMax.roundToInt().coerceIn(0, 1000)
+                    val x2 = rawXMax.roundToInt().coerceIn(0, 1000)
+                    gYmin = minOf(y1, y2)
+                    gYmax = maxOf(y1, y2)
+                    gXmin = minOf(x1, x2)
+                    gXmax = maxOf(x1, x2)
+                }
+            } else if (explicitOcr != null) {
+                gYmin = explicitOcr.ymin
+                gXmin = explicitOcr.xmin
+                gYmax = explicitOcr.ymax
+                gXmax = explicitOcr.xmax
+            } else {
+                continue
+            }
+
+            // If Gemini matched an OCR block directly — or if id == -1 yet the box clearly wraps an unclaimed OCR block —
+            // anchor & union the box with the exact ML Kit pixel coordinates so it NEVER drifts off the Japanese glyphs!
+            val anchorOcr = explicitOcr ?: if (!isSfx) {
+                findBestUnclaimedOcrAnchor(
+                    ymin = gYmin,
+                    xmin = gXmin,
+                    ymax = gYmax,
+                    xmax = gXmax,
+                    ocrBlocks = ocrBlocks,
+                    claimedOcrIds = claimedOcrIds
+                )?.also { claimedOcrIds.add(it.id) }
+            } else {
+                null
+            }
+
+            val finalYmin: Int
+            val finalXmin: Int
+            val finalYmax: Int
+            val finalXmax: Int
+
+            if (anchorOcr != null) {
+                val anchored = anchorBoxWithOcr(
+                    gYmin = gYmin,
+                    gXmin = gXmin,
+                    gYmax = gYmax,
+                    gXmax = gXmax,
+                    ocr = anchorOcr
+                )
+                finalYmin = anchored[0]
+                finalXmin = anchored[1]
+                finalYmax = anchored[2]
+                finalXmax = anchored[3]
+            } else {
+                finalYmin = gYmin
+                finalXmin = gXmin
+                finalYmax = gYmax
+                finalXmax = gXmax
+            }
+
+            if (finalYmax - finalYmin < 6 || finalXmax - finalXmin < 6) continue
+
             results.add(
                 TranslatedBubble(
-                    ymin = ymin,
-                    xmin = xmin,
-                    ymax = ymax,
-                    xmax = xmax,
+                    ymin = finalYmin,
+                    xmin = finalXmin,
+                    ymax = finalYmax,
+                    xmax = finalXmax,
                     text = text,
                     isSfx = isSfx,
-                    shape = shape
+                    shape = shape,
+                    id = anchorOcr?.id ?: id,
+                    ocrYmin = anchorOcr?.ymin,
+                    ocrXmin = anchorOcr?.xmin,
+                    ocrYmax = anchorOcr?.ymax,
+                    ocrXmax = anchorOcr?.xmax
                 )
             )
         }
         return results
+    }
+
+    /**
+     * Anchors Gemini's refined box_2d against the exact ML Kit OCR pixel bounding box:
+     * - If Gemini drifted far away from the OCR block (zero overlap & distant centers), snaps back to OCR.
+     * - Otherwise unions both boxes so 100% of OCR glyphs AND any adjacent furigana spotted by Gemini
+     *   are covered, while clamping Gemini's outward expansion so it cannot bleed onto character art.
+     */
+    private fun anchorBoxWithOcr(
+        gYmin: Int,
+        gXmin: Int,
+        gYmax: Int,
+        gXmax: Int,
+        ocr: OcrBlock
+    ): IntArray {
+        val ocrW = (ocr.xmax - ocr.xmin).coerceAtLeast(12)
+        val ocrH = (ocr.ymax - ocr.ymin).coerceAtLeast(12)
+
+        val interL = max(gXmin, ocr.xmin)
+        val interT = max(gYmin, ocr.ymin)
+        val interR = min(gXmax, ocr.xmax)
+        val interB = min(gYmax, ocr.ymax)
+        val hasOverlap = interR > interL && interB > interT
+
+        val gCx = (gXmin + gXmax) / 2
+        val gCy = (gYmin + gYmax) / 2
+        val oCx = (ocr.xmin + ocr.xmax) / 2
+        val oCy = (ocr.ymin + ocr.ymax) / 2
+
+        val maxAllowedDriftX = max((ocrW * 1.35f).roundToInt(), 75)
+        val maxAllowedDriftY = max((ocrH * 1.25f).roundToInt(), 75)
+
+        if (!hasOverlap && (abs(gCx - oCx) > maxAllowedDriftX || abs(gCy - oCy) > maxAllowedDriftY)) {
+            return intArrayOf(ocr.ymin, ocr.xmin, ocr.ymax, ocr.xmax)
+        }
+
+        // Allow Gemini to refine outward slightly for furigana/bubble edges, but clamp tightly so it cannot drift onto faces/hair
+        val maxExpandX = (ocrW * 0.50f).roundToInt().coerceIn(16, 85)
+        val maxExpandY = (ocrH * 0.40f).roundToInt().coerceIn(16, 75)
+
+        val clampedGYmin = gYmin.coerceIn((ocr.ymin - maxExpandY).coerceAtLeast(0), ocr.ymax)
+        val clampedGXmin = gXmin.coerceIn((ocr.xmin - maxExpandX).coerceAtLeast(0), ocr.xmax)
+        val clampedGYmax = gYmax.coerceIn(ocr.ymin, (ocr.ymax + maxExpandY).coerceAtMost(1000))
+        val clampedGXmax = gXmax.coerceIn(ocr.xmin, (ocr.xmax + maxExpandX).coerceAtMost(1000))
+
+        // Union guarantees every single pixel detected by ML Kit OCR is inside the final box
+        val finalYmin = min(ocr.ymin, clampedGYmin).coerceIn(0, 1000)
+        val finalXmin = min(ocr.xmin, clampedGXmin).coerceIn(0, 1000)
+        val finalYmax = max(ocr.ymax, clampedGYmax).coerceIn(finalYmin, 1000)
+        val finalXmax = max(ocr.xmax, clampedGXmax).coerceIn(finalXmin, 1000)
+
+        return intArrayOf(finalYmin, finalXmin, finalYmax, finalXmax)
+    }
+
+    private fun findBestUnclaimedOcrAnchor(
+        ymin: Int,
+        xmin: Int,
+        ymax: Int,
+        xmax: Int,
+        ocrBlocks: List<OcrBlock>,
+        claimedOcrIds: Set<Int>
+    ): OcrBlock? {
+        val gArea = max(1, (ymax - ymin) * (xmax - xmin))
+        var best: OcrBlock? = null
+        var bestScore = 0f
+
+        for (block in ocrBlocks) {
+            if (block.id in claimedOcrIds) continue
+            val interL = max(xmin, block.xmin)
+            val interT = max(ymin, block.ymin)
+            val interR = min(xmax, block.xmax)
+            val interB = min(ymax, block.ymax)
+            if (interR <= interL || interB <= interT) continue
+
+            val interArea = (interR - interL) * (interB - interT)
+            val ocrArea = max(1, (block.ymax - block.ymin) * (block.xmax - block.xmin))
+            val ocrContainment = interArea.toFloat() / ocrArea.toFloat()
+            val iou = interArea.toFloat() / (gArea + ocrArea - interArea).coerceAtLeast(1).toFloat()
+
+            // Must cover a meaningful share of the OCR block and not be a giant unrelated box
+            if ((ocrContainment >= 0.55f || iou >= 0.30f) && gArea <= ocrArea * 4.5f) {
+                val score = iou + ocrContainment * 0.5f
+                if (score > bestScore) {
+                    bestScore = score
+                    best = block
+                }
+            }
+        }
+        return best
     }
 
     private fun Int.floorMod(mod: Int): Int {

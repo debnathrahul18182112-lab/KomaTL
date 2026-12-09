@@ -33,3 +33,7 @@
 -dontwarn com.github.junrar.**
 -dontwarn org.slf4j.**
 -dontwarn java.nio.file.**
+
+# ML Kit On-Device Japanese Text Recognition
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
