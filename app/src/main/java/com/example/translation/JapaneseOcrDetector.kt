@@ -502,12 +502,17 @@ class JapaneseOcrDetector {
         val decoded = BitmapFactory.decodeFile(file.absolutePath, decodeOpts) ?: return null
         val maxSide = max(decoded.width, decoded.height)
         return if (maxSide > MAX_OCR_DIM) {
-            val scale = MAX_OCR_DIM.toFloat() / maxSide.toFloat()
-            val targetW = (decoded.width * scale).roundToInt().coerceAtLeast(1)
-            val targetH = (decoded.height * scale).roundToInt().coerceAtLeast(1)
-            val scaled = Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
-            if (scaled !== decoded) decoded.recycle()
-            scaled
+            try {
+                val scale = MAX_OCR_DIM.toFloat() / maxSide.toFloat()
+                val targetW = (decoded.width * scale).roundToInt().coerceAtLeast(1)
+                val targetH = (decoded.height * scale).roundToInt().coerceAtLeast(1)
+                val scaled = Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
+                if (scaled !== decoded) decoded.recycle()
+                scaled
+            } catch (t: Throwable) {
+                if (!decoded.isRecycled) decoded.recycle()
+                throw t
+            }
         } else {
             decoded
         }

@@ -82,7 +82,8 @@ class GeminiMangaTranslator {
         private const val CONNECT_TIMEOUT_MS = 25_000
         private const val READ_TIMEOUT_MS = 90_000
         private val BACKOFF_SECONDS = intArrayOf(5, 10, 20, 30, 30)
-        private val OVERLOAD_BACKOFF_SECONDS = intArrayOf(3, 6)
+        private val OVERLOAD_BACKOFF_SECONDS = intArrayOf(5, 10, 20, 30)
+        private const val OVERLOAD_FALLBACK_AFTER_RETRIES = 2
     }
 
     private val ocrDetector = JapaneseOcrDetector()
@@ -219,6 +220,7 @@ class GeminiMangaTranslator {
 
             var allKeysRateLimited = true
             var sawServerOverload = false
+            var lastOverloadCode = 503
             var triggerLiteFallback = false
             var fallbackKeyIdx = currentKeyIdx
             var lastErrorMessage = "Translation request failed."
@@ -252,7 +254,8 @@ class GeminiMangaTranslator {
                     is HttpCallResult.ServerOverloaded -> {
                         allKeysRateLimited = false
                         sawServerOverload = true
-                        lastErrorMessage = "Model \"$activeModelId\" is experiencing high demand (${httpResult.httpCode})."
+                        lastOverloadCode = httpResult.httpCode
+                        lastErrorMessage = "Model \"$activeModelId\" is overloaded (${httpResult.httpCode})."
                         break
                     }
 
@@ -326,32 +329,33 @@ class GeminiMangaTranslator {
             }
 
             if (sawServerOverload) {
-                if (overloadRound < OVERLOAD_BACKOFF_SECONDS.size) {
-                    val waitSec = OVERLOAD_BACKOFF_SECONDS[overloadRound]
-                    overloadRound++
-                    for (remaining in waitSec downTo 1) {
-                        ensureActive()
-                        onStatusUpdate(
-                            "$activeModelId high demand (503) — retrying in ${remaining}s ($overloadRound/${OVERLOAD_BACKOFF_SECONDS.size})…",
-                            currentKeyIdx
-                        )
-                        delay(1_000L)
-                    }
-                    continue
-                } else if (!hasFallenBackToLite) {
+                if (!hasFallenBackToLite && overloadRound >= OVERLOAD_FALLBACK_AFTER_RETRIES) {
                     hasFallenBackToLite = true
                     activeModelId = FALLBACK_MODEL_ID
                     overloadRound = 0
                     retryRound = 0
                     onStatusUpdate(
-                        "Falling back to $FALLBACK_MODEL_ID...",
+                        "Model overloaded ($lastOverloadCode) — falling back to $FALLBACK_MODEL_ID...",
                         currentKeyIdx
                     )
                     delay(400L)
                     continue
+                } else if (overloadRound < OVERLOAD_BACKOFF_SECONDS.size) {
+                    val waitSec = OVERLOAD_BACKOFF_SECONDS[overloadRound]
+                    overloadRound++
+                    for (remaining in waitSec downTo 1) {
+                        ensureActive()
+                        onStatusUpdate(
+                            "$activeModelId overloaded ($lastOverloadCode) — retrying in ${remaining}s ($overloadRound/${OVERLOAD_BACKOFF_SECONDS.size})…",
+                            currentKeyIdx
+                        )
+                        delay(1_000L)
+                    }
+                    currentKeyIdx = (currentKeyIdx + 1) % totalKeys
+                    continue
                 } else {
                     return@withContext PageTranslationResult.Failure(
-                        "Gemini servers are temporarily overloaded (503). Please try again in a moment."
+                        "Gemini servers are temporarily overloaded ($lastOverloadCode). Please try again in a moment."
                     )
                 }
             }
@@ -410,26 +414,30 @@ class GeminiMangaTranslator {
         val decoded = BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
             ?: throw IllegalStateException("Could not decode image file")
 
-        val maxSide = max(decoded.width, decoded.height)
-        val finalBitmap = if (maxSide > MAX_API_IMAGE_DIM) {
-            val scale = MAX_API_IMAGE_DIM.toFloat() / maxSide.toFloat()
-            val targetW = (decoded.width * scale).roundToInt().coerceAtLeast(1)
-            val targetH = (decoded.height * scale).roundToInt().coerceAtLeast(1)
-            val scaled = Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
-            if (scaled !== decoded) {
-                decoded.recycle()
-            }
-            scaled
-        } else {
-            decoded
-        }
-
+        var finalBitmap: Bitmap = decoded
         return try {
+            val maxSide = max(decoded.width, decoded.height)
+            if (maxSide > MAX_API_IMAGE_DIM) {
+                val scale = MAX_API_IMAGE_DIM.toFloat() / maxSide.toFloat()
+                val targetW = (decoded.width * scale).roundToInt().coerceAtLeast(1)
+                val targetH = (decoded.height * scale).roundToInt().coerceAtLeast(1)
+                val scaled = Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
+                if (scaled !== decoded) {
+                    decoded.recycle()
+                }
+                finalBitmap = scaled
+            }
+
             val baos = ByteArrayOutputStream()
             finalBitmap.compress(Bitmap.CompressFormat.JPEG, API_JPEG_QUALITY, baos)
             Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
         } finally {
-            finalBitmap.recycle()
+            if (!finalBitmap.isRecycled) {
+                finalBitmap.recycle()
+            }
+            if (finalBitmap !== decoded && !decoded.isRecycled) {
+                decoded.recycle()
+            }
         }
     }
 

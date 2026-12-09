@@ -228,40 +228,47 @@ class MangaBubbleRenderer(private val context: Context) {
         val curH = decoded.height.coerceAtLeast(1)
         val maxSide = max(curW, curH)
 
-        val sized = when {
-            curW < MIN_HD_WIDTH -> {
-                val desiredScale = MIN_HD_WIDTH.toFloat() / curW.toFloat()
-                val maxAllowedScale = MAX_RENDER_DIM.toFloat() / maxSide.toFloat()
-                val scale = min(desiredScale, maxAllowedScale)
-                if (scale > 1.01f) {
+        val sized = try {
+            when {
+                curW < MIN_HD_WIDTH -> {
+                    val desiredScale = MIN_HD_WIDTH.toFloat() / curW.toFloat()
+                    val maxAllowedScale = MAX_RENDER_DIM.toFloat() / maxSide.toFloat()
+                    val scale = min(desiredScale, maxAllowedScale)
+                    if (scale > 1.01f) {
+                        val targetW = (curW * scale).roundToInt().coerceAtLeast(1)
+                        val targetH = (curH * scale).roundToInt().coerceAtLeast(1)
+                        val scaled = Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
+                        if (scaled !== decoded) decoded.recycle()
+                        scaled
+                    } else {
+                        decoded
+                    }
+                }
+
+                maxSide > MAX_RENDER_DIM -> {
+                    val scale = MAX_RENDER_DIM.toFloat() / maxSide.toFloat()
                     val targetW = (curW * scale).roundToInt().coerceAtLeast(1)
                     val targetH = (curH * scale).roundToInt().coerceAtLeast(1)
                     val scaled = Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
                     if (scaled !== decoded) decoded.recycle()
                     scaled
-                } else {
-                    decoded
                 }
-            }
 
-            maxSide > MAX_RENDER_DIM -> {
-                val scale = MAX_RENDER_DIM.toFloat() / maxSide.toFloat()
-                val targetW = (curW * scale).roundToInt().coerceAtLeast(1)
-                val targetH = (curH * scale).roundToInt().coerceAtLeast(1)
-                val scaled = Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
-                if (scaled !== decoded) decoded.recycle()
-                scaled
+                else -> decoded
             }
-
-            else -> decoded
+        } catch (t: Throwable) {
+            if (!decoded.isRecycled) decoded.recycle()
+            throw t
         }
 
         return if (sized.isMutable && sized.config == Bitmap.Config.ARGB_8888) {
             sized
         } else {
-            val copy = sized.copy(Bitmap.Config.ARGB_8888, true)
-            sized.recycle()
-            copy
+            try {
+                sized.copy(Bitmap.Config.ARGB_8888, true)
+            } finally {
+                if (!sized.isRecycled) sized.recycle()
+            }
         }
     }
 
@@ -284,9 +291,12 @@ class MangaBubbleRenderer(private val context: Context) {
         }
 
         val pixels = IntArray(gridW * gridH)
-        workBitmap.getPixels(pixels, 0, gridW, 0, 0, gridW, gridH)
-        if (workBitmap !== hdBitmap) {
-            workBitmap.recycle()
+        try {
+            workBitmap.getPixels(pixels, 0, gridW, 0, 0, gridW, gridH)
+        } finally {
+            if (workBitmap !== hdBitmap && !workBitmap.isRecycled) {
+                workBitmap.recycle()
+            }
         }
 
         return WorkingPageGrid(

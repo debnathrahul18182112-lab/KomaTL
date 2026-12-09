@@ -1,7 +1,7 @@
 {
-  "latestVersion": "1.9.0",
-  "latestVersionCode": 10,
-  "releaseNotes": "- Whole-bubble interior masking: samples exact speech bubble interior colors (white, lavender, cream, light grey, or dark), bridges all Japanese kanji, colored text, and furigana via morphological closing + bounded BFS flood-fill, and fills cleanly with a subtle 2px feather without touching borders or character artwork\n- Full-width English typesetting across each wiped bubble interior, plus crisp opaque rounded pill cards for floating narration over detailed artwork\n- Free-Tier model list cleanup: removed Paid-Tier-only gemini-4-neon and gemini-4-carbon from presets with automatic migration of older saved models to gemini-3.5-flash-lite\n- Automatic Free-Tier fallback to gemini-3.5-flash-lite on HTTP 400/403/404/429 and automatic deduplication of overlapping speech bubbles",
-  "apkUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.9.0/KomaTL-v1.9.0.apk",
-  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.9.0/KomaTL-v1.9.0.apk"
+  "latestVersion": "1.10.0",
+  "latestVersionCode": 11,
+  "releaseNotes": "- Android 14-16 & HyperOS/MIUI-safe Foreground Service (dataSync): keeps long manga translations running cleanly in the background with a silent \"Manga Translation Progress\" notification (\"Translating: <Chapter>\", \"Page X / Y\", progress bar, Pause action), explicit ForegroundServiceStartNotAllowedException protection, Android 15+ onTimeout safeguard, and automatic stopForeground/stopSelf cleanup\n- Sequential 1-page-at-a-time processing with a gentle 1200ms thermal/memory cool-down between pages and strict finally-block Bitmap recycling across OCR, API encoding, and bubble rendering\n- Resilient HTTP 503/500 Overloaded recovery: exponential backoff retries (5s, 10s, 20s, 30s) with automatic fallback to gemini-3.5-flash-lite after 2 overloaded retries",
+  "apkUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.10.0/KomaTL-v1.10.0.apk",
+  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.10.0/KomaTL-v1.10.0.apk"
 }

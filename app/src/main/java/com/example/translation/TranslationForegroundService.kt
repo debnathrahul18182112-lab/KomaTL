@@ -1,6 +1,7 @@
 package com.example.translation
 
 import android.Manifest
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -12,6 +13,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
@@ -26,16 +28,18 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Foreground service (dataSync) that keeps manga translation running smoothly even when KomaTL
- * is minimized, showing live page-by-page progress ("Page 14/45 translating…") with Pause/Cancel
- * controls in the Android status bar and a completion notification once finished.
+ * Android 14-16 & HyperOS/MIUI compatible Foreground Service (`dataSync`) that keeps manga
+ * translation alive when the user switches apps or locks the screen, updating a silent ongoing
+ * progress notification ("Translating: <ChapterTitle>", "Page X / Y", progress bar, Pause action)
+ * and automatically stopping as soon as the queue finishes, pauses, or is canceled.
  */
 class TranslationForegroundService : Service() {
 
     companion object {
-        private const val CHANNEL_PROGRESS_ID = "komatl_translation_progress"
+        private const val TAG = "TranslationFgService"
+        private const val CHANNEL_PROGRESS_ID = "komatl_manga_translation_progress"
         private const val CHANNEL_ALERTS_ID = "komatl_translation_alerts"
-        private const val PROGRESS_NOTIFICATION_ID = 4101
+        private const val NOTIFICATION_ID = 4101
         private const val RESULT_NOTIFICATION_ID = 4102
 
         const val ACTION_START = "com.rahuldebnath.komatl.action.TRANSLATION_START"
@@ -47,8 +51,16 @@ class TranslationForegroundService : Service() {
             val intent = Intent(appContext, TranslationForegroundService::class.java).apply {
                 action = ACTION_START
             }
-            runCatching {
+            try {
                 ContextCompat.startForegroundService(appContext, intent)
+            } catch (e: Exception) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    e is ForegroundServiceStartNotAllowedException
+                ) {
+                    Log.w(TAG, "Foreground service start blocked by OS background restrictions", e)
+                } else {
+                    Log.w(TAG, "Unable to start TranslationForegroundService", e)
+                }
             }
         }
     }
@@ -59,7 +71,6 @@ class TranslationForegroundService : Service() {
     private var sawRunning = false
     private var lastChapterTitle: String? = null
     private var lastTotalPages: Int = 0
-    private var lastTranslatedPages: Int = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -94,12 +105,16 @@ class TranslationForegroundService : Service() {
             }
         }
 
-        // Promote immediately to foreground so Android never throws ForegroundServiceDidNotStartInTimeException
+        // Immediately promote to foreground with FOREGROUND_SERVICE_TYPE_DATA_SYNC so Android 14-16
+        // and HyperOS/MIUI never kill the process or throw ForegroundServiceDidNotStartInTimeException.
         val initialState = TranslationQueueManager.state.value
-        promoteToForeground(buildProgressNotification(initialState))
+        val startedForeground = promoteToForeground(buildProgressNotification(initialState))
+        if (!startedForeground) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
 
         if (!initialState.isRunning && !sawRunning) {
-            // Queue may already have finished before the service started
             stopForegroundCleanly()
             stopSelf()
             return START_NOT_STICKY
@@ -107,6 +122,17 @@ class TranslationForegroundService : Service() {
 
         startObservingQueue()
         return START_NOT_STICKY
+    }
+
+    /**
+     * Android 15+ (API 35+) `dataSync` foreground service time-limit safeguard: pause cleanly
+     * and tear down the foreground service before the OS terminates the process.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "Foreground dataSync timeout reached — pausing queue cleanly")
+        TranslationQueueManager.pause()
+        stopForegroundCleanly()
+        stopSelf()
     }
 
     private fun startObservingQueue() {
@@ -120,42 +146,43 @@ class TranslationForegroundService : Service() {
                     }
                     if (state.totalPages > 0) {
                         lastTotalPages = state.totalPages
-                        lastTranslatedPages = state.currentPage
                     }
                     updateProgressNotification(state)
-                } else if (sawRunning) {
+                } else {
                     stopForegroundCleanly()
-                    when {
-                        !state.lastError.isNullOrBlank() -> {
-                            postAlertNotification(
-                                title = getString(R.string.notif_translation_error_title),
-                                text = state.lastError
-                            )
-                        }
-
-                        state.isPaused -> {
-                            postAlertNotification(
-                                title = getString(R.string.notif_translation_paused_title),
-                                text = lastChapterTitle?.let {
-                                    getString(R.string.notif_translation_paused_chapter, it)
-                                } ?: getString(R.string.notif_translation_paused_generic)
-                            )
-                        }
-
-                        state.statusMessage.contains("finished", ignoreCase = true) -> {
-                            val finishedText = if (!lastChapterTitle.isNullOrBlank() && lastTotalPages > 0) {
-                                getString(
-                                    R.string.notif_translation_done_chapter,
-                                    lastChapterTitle,
-                                    lastTotalPages
+                    if (sawRunning) {
+                        when {
+                            !state.lastError.isNullOrBlank() -> {
+                                postAlertNotification(
+                                    title = getString(R.string.notif_translation_error_title),
+                                    text = state.lastError
                                 )
-                            } else {
-                                getString(R.string.notif_translation_done_generic)
                             }
-                            postAlertNotification(
-                                title = getString(R.string.notif_translation_done_title),
-                                text = finishedText
-                            )
+
+                            state.isPaused -> {
+                                postAlertNotification(
+                                    title = getString(R.string.notif_translation_paused_title),
+                                    text = lastChapterTitle?.let {
+                                        getString(R.string.notif_translation_paused_chapter, it)
+                                    } ?: getString(R.string.notif_translation_paused_generic)
+                                )
+                            }
+
+                            state.statusMessage.contains("finished", ignoreCase = true) -> {
+                                val finishedText = if (!lastChapterTitle.isNullOrBlank() && lastTotalPages > 0) {
+                                    getString(
+                                        R.string.notif_translation_done_chapter,
+                                        lastChapterTitle,
+                                        lastTotalPages
+                                    )
+                                } else {
+                                    getString(R.string.notif_translation_done_generic)
+                                }
+                                postAlertNotification(
+                                    title = getString(R.string.notif_translation_done_title),
+                                    text = finishedText
+                                )
+                            }
                         }
                     }
                     stopSelf()
@@ -164,29 +191,43 @@ class TranslationForegroundService : Service() {
         }
     }
 
-    private fun promoteToForeground(notification: Notification) {
+    private fun promoteToForeground(notification: Notification): Boolean {
         val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         } else {
             0
         }
-        ServiceCompat.startForeground(this, PROGRESS_NOTIFICATION_ID, notification, fgsType)
-        isInForeground = true
+        return try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
+            isInForeground = true
+            true
+        } catch (e: Exception) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                e is ForegroundServiceStartNotAllowedException
+            ) {
+                Log.w(TAG, "startForeground denied by OS restriction", e)
+            } else {
+                Log.w(TAG, "Failed to enter foreground state", e)
+            }
+            false
+        }
     }
 
     private fun stopForegroundCleanly() {
         if (isInForeground) {
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            runCatching {
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            }
             isInForeground = false
         }
-        NotificationManagerCompat.from(this).cancel(PROGRESS_NOTIFICATION_ID)
+        NotificationManagerCompat.from(this).cancel(NOTIFICATION_ID)
     }
 
     private fun updateProgressNotification(state: QueueEngineState) {
         if (!canPostNotifications()) return
         val notification = buildProgressNotification(state)
         try {
-            NotificationManagerCompat.from(this).notify(PROGRESS_NOTIFICATION_ID, notification)
+            NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, notification)
         } catch (_: SecurityException) {
             // Permission revoked while running
         }
@@ -231,9 +272,11 @@ class TranslationForegroundService : Service() {
             when {
                 state.statusMessage.contains("Rate limit", ignoreCase = true) ||
                     state.statusMessage.contains("Retrying", ignoreCase = true) ||
+                    state.statusMessage.contains("overloaded", ignoreCase = true) ||
+                    state.statusMessage.contains("Falling back", ignoreCase = true) ||
                     state.statusMessage.contains("high demand", ignoreCase = true) -> {
                     val detail = state.statusMessage.substringAfter(": ", state.statusMessage)
-                    "Page $activePage/$total • $detail"
+                    "Page $activePage / $total • $detail"
                 }
 
                 state.statusMessage.contains("Typesetting", ignoreCase = true) -> {
@@ -250,7 +293,6 @@ class TranslationForegroundService : Service() {
 
         val openPendingIntent = buildOpenAppPendingIntent()
         val pausePendingIntent = buildActionPendingIntent(ACTION_PAUSE, 201)
-        val cancelPendingIntent = buildActionPendingIntent(ACTION_CANCEL, 202)
 
         val builder = NotificationCompat.Builder(this, CHANNEL_PROGRESS_ID)
             .setSmallIcon(R.drawable.ic_stat_translate)
@@ -264,7 +306,6 @@ class TranslationForegroundService : Service() {
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .addAction(0, getString(R.string.queue_pause), pausePendingIntent)
-            .addAction(0, getString(R.string.queue_cancel), cancelPendingIntent)
 
         if (total > 0) {
             val pct = ((completed * 100) / total).coerceIn(0, 100)
@@ -311,6 +352,7 @@ class TranslationForegroundService : Service() {
             NotificationManager.IMPORTANCE_LOW
         ).apply {
             description = getString(R.string.notif_channel_progress_desc)
+            setSound(null, null)
             setShowBadge(false)
             enableLights(false)
             enableVibration(false)
@@ -340,6 +382,7 @@ class TranslationForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        stopForegroundCleanly()
         collectorJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()

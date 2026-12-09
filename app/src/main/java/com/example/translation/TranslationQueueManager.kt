@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,6 +47,8 @@ sealed interface QueueEngineEvent {
  * across tab switches and screen transitions, automatically skipping already-translated pages.
  */
 object TranslationQueueManager {
+
+    private const val PAGE_COOLDOWN_MS = 1_200L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val translator = GeminiMangaTranslator()
@@ -390,6 +393,14 @@ object TranslationQueueManager {
                                 )
                             }
                             _events.tryEmit(QueueEngineEvent.ChapterProgressChanged)
+
+                            // Gentle 1200ms cool-down between sequential pages so CPU/RAM and
+                            // thermal load stay low on long 100+ page chapters.
+                            if (translatedSoFar < totalPages) {
+                                currentCoroutineContext().ensureActive()
+                                delay(PAGE_COOLDOWN_MS)
+                                currentCoroutineContext().ensureActive()
+                            }
                         }
 
                         is PageTranslationResult.Failure -> {
