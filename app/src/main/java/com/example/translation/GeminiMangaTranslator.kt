@@ -36,7 +36,11 @@ data class TranslatedBubble(
     val ocrYmin: Int? = null,
     val ocrXmin: Int? = null,
     val ocrYmax: Int? = null,
-    val ocrXmax: Int? = null
+    val ocrXmax: Int? = null,
+    val eraseYmin: Int = ymin,
+    val eraseXmin: Int = xmin,
+    val eraseYmax: Int = ymax,
+    val eraseXmax: Int = xmax
 )
 
 data class DiscoveredModel(
@@ -741,6 +745,80 @@ If the page has no translatable text, return [].
 
             if (finalYmax - finalYmin < 6 || finalXmax - finalXmin < 6) continue
 
+            // Build the FULL union eraseRect covering Gemini's box_2d PLUS every ML Kit Japanese
+            // OCR block that overlaps or sits inside this bubble (even partially), guaranteeing
+            // zero stray Japanese kanji or furigana columns are left behind next to the translation.
+            var eraseYmin = finalYmin
+            var eraseXmin = finalXmin
+            var eraseYmax = finalYmax
+            var eraseXmax = finalXmax
+
+            var combinedOcrYmin = anchorOcr?.ymin
+            var combinedOcrXmin = anchorOcr?.xmin
+            var combinedOcrYmax = anchorOcr?.ymax
+            var combinedOcrXmax = anchorOcr?.xmax
+
+            if (!isSfx && ocrBlocks.isNotEmpty()) {
+                val bubbleArea = max(1, (finalYmax - finalYmin) * (finalXmax - finalXmin))
+                for (block in ocrBlocks) {
+                    val isExplicitSelf = anchorOcr != null && block.id == anchorOcr.id
+                    if (isExplicitSelf) {
+                        eraseYmin = min(eraseYmin, block.ymin)
+                        eraseXmin = min(eraseXmin, block.xmin)
+                        eraseYmax = max(eraseYmax, block.ymax)
+                        eraseXmax = max(eraseXmax, block.xmax)
+                        continue
+                    }
+
+                    val interL = max(finalXmin, block.xmin)
+                    val interT = max(finalYmin, block.ymin)
+                    val interR = min(finalXmax, block.xmax)
+                    val interB = min(finalYmax, block.ymax)
+                    val hasOverlap = interR > interL && interB > interT
+
+                    // Also catch immediately adjacent right-side furigana columns (within 6 normalized units)
+                    val blockH = max(1, block.ymax - block.ymin)
+                    val blockW = max(1, block.xmax - block.xmin)
+                    val verticalOverlap = min(finalYmax, block.ymax) - max(finalYmin, block.ymin)
+                    val horizGap = max(0, max(finalXmin, block.xmin) - min(finalXmax, block.xmax))
+                    val isAdjacentFurigana = !hasOverlap &&
+                        block.id !in claimedOcrIds &&
+                        horizGap <= 6 &&
+                        verticalOverlap >= (blockH * 0.45f).roundToInt() &&
+                        blockW <= max(28, ((finalXmax - finalXmin) * 0.45f).roundToInt())
+
+                    if (!hasOverlap && !isAdjacentFurigana) continue
+
+                    val ocrArea = max(1, blockW * blockH)
+                    val interArea = if (hasOverlap) (interR - interL) * (interB - interT) else 0
+                    val ocrContainment = interArea.toFloat() / ocrArea.toFloat()
+
+                    // Do not steal an OCR block explicitly assigned to a different bubble unless
+                    // the majority of it actually sits inside this bubble
+                    if (block.id in claimedOcrIds && ocrContainment < 0.50f) continue
+
+                    // Safety guard against accidentally unioning a gigantic cross-panel block
+                    val candYmin = min(eraseYmin, block.ymin)
+                    val candXmin = min(eraseXmin, block.xmin)
+                    val candYmax = max(eraseYmax, block.ymax)
+                    val candXmax = max(eraseXmax, block.xmax)
+                    val candArea = (candYmax - candYmin) * (candXmax - candXmin)
+                    if (candArea > max(bubbleArea, ocrArea) * 2.8f && ocrContainment < 0.40f) {
+                        continue
+                    }
+
+                    eraseYmin = candYmin
+                    eraseXmin = candXmin
+                    eraseYmax = candYmax
+                    eraseXmax = candXmax
+
+                    combinedOcrYmin = if (combinedOcrYmin == null) block.ymin else min(combinedOcrYmin, block.ymin)
+                    combinedOcrXmin = if (combinedOcrXmin == null) block.xmin else min(combinedOcrXmin, block.xmin)
+                    combinedOcrYmax = if (combinedOcrYmax == null) block.ymax else max(combinedOcrYmax, block.ymax)
+                    combinedOcrXmax = if (combinedOcrXmax == null) block.xmax else max(combinedOcrXmax, block.xmax)
+                }
+            }
+
             results.add(
                 TranslatedBubble(
                     ymin = finalYmin,
@@ -751,10 +829,14 @@ If the page has no translatable text, return [].
                     isSfx = isSfx,
                     shape = shape,
                     id = anchorOcr?.id ?: id,
-                    ocrYmin = anchorOcr?.ymin,
-                    ocrXmin = anchorOcr?.xmin,
-                    ocrYmax = anchorOcr?.ymax,
-                    ocrXmax = anchorOcr?.xmax
+                    ocrYmin = combinedOcrYmin,
+                    ocrXmin = combinedOcrXmin,
+                    ocrYmax = combinedOcrYmax,
+                    ocrXmax = combinedOcrXmax,
+                    eraseYmin = eraseYmin.coerceIn(0, 1000),
+                    eraseXmin = eraseXmin.coerceIn(0, 1000),
+                    eraseYmax = eraseYmax.coerceIn(eraseYmin, 1000),
+                    eraseXmax = eraseXmax.coerceIn(eraseXmin, 1000)
                 )
             )
         }
