@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
@@ -113,6 +114,7 @@ fun LibraryScreen(
     onSearchQueryChange: (String) -> Unit,
     onOpenImportSheet: () -> Unit,
     onOpenReader: (MangaChapter) -> Unit,
+    onOpenInKomaVault: (MangaChapter) -> Unit,
     onTranslateChapter: (MangaChapter) -> Unit,
     onExportChapter: (MangaChapter) -> Unit,
     onDeleteChapter: (MangaChapter) -> Unit,
@@ -284,6 +286,7 @@ fun LibraryScreen(
                         isQueued = chapter.id in queuedChapterIds,
                         isTranslating = chapter.id == activeTranslatingChapterId,
                         onOpenReader = { onOpenReader(chapter) },
+                        onOpenInKomaVault = { onOpenInKomaVault(chapter) },
                         onTranslateClick = { onTranslateChapter(chapter) },
                         onExportClick = { onExportChapter(chapter) },
                         onDeleteClick = { chapterPendingDelete = chapter }
@@ -461,6 +464,7 @@ private fun ChapterGridCard(
     isQueued: Boolean,
     isTranslating: Boolean,
     onOpenReader: () -> Unit,
+    onOpenInKomaVault: () -> Unit,
     onTranslateClick: () -> Unit,
     onExportClick: () -> Unit,
     onDeleteClick: () -> Unit
@@ -746,6 +750,41 @@ private fun ChapterGridCard(
                             modifier = Modifier.size(18.dp)
                         )
                     }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Surface(
+                onClick = onOpenInKomaVault,
+                shape = RoundedCornerShape(12.dp),
+                color = AuroraSky.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, AuroraSky.copy(alpha = 0.42f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp)
+                    .testTag("open_komavault_${chapter.id}")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                        contentDescription = stringResource(R.string.cd_open_in_komavault),
+                        tint = AuroraSky,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.komavault_read_button),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AuroraSky,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

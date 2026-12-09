@@ -1,9 +1,13 @@
 package com.example.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -76,6 +80,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -92,6 +97,8 @@ import com.example.data.MangaChapter
 import com.example.ui.screens.ExportFormatBottomSheet
 import com.example.ui.screens.ExportProgressDialog
 import com.example.ui.screens.ImportMangaBottomSheet
+import com.example.ui.screens.KomaVaultHandoffDialog
+import com.example.ui.screens.KomaVaultInstallDialog
 import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.MangaReaderScreen
 import com.example.ui.screens.QueueScreen
@@ -134,12 +141,39 @@ private enum class KomaTab(
 fun KomaApp(
     viewModel: KomaViewModel = viewModel()
 ) {
+    val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var selectedTab by rememberSaveable { mutableStateOf(KomaTab.LIBRARY) }
     var showImportSheet by remember { mutableStateOf(false) }
     var exportSheetChapter by remember { mutableStateOf<MangaChapter?>(null) }
     var pendingExportRequest by remember { mutableStateOf<Pair<MangaChapter, ExportFormat>?>(null) }
+    var askedNotificationPermission by rememberSaveable { mutableStateOf(false) }
+    var pendingPostNotifAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        val action = pendingPostNotifAction
+        pendingPostNotifAction = null
+        action?.invoke()
+    }
+
+    fun runWithNotificationPermission(action: () -> Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !askedNotificationPermission) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                askedNotificationPermission = true
+                pendingPostNotifAction = action
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
+        }
+        action()
+    }
 
     val readerChapter = uiState.activeReaderChapter
 
@@ -233,6 +267,9 @@ fun KomaApp(
                 },
                 onOpenExportOptions = {
                     exportSheetChapter = readerChapter
+                },
+                onOpenInKomaVault = {
+                    viewModel.openChapterInKomaVault(readerChapter)
                 }
             )
 
@@ -257,12 +294,25 @@ fun KomaApp(
             ExportFormatBottomSheet(
                 chapter = ch,
                 onDismiss = { exportSheetChapter = null },
-                onSelectFormat = { format -> startExportFormat(ch, format) }
+                onSelectFormat = { format -> startExportFormat(ch, format) },
+                onOpenInKomaVault = { viewModel.openChapterInKomaVault(ch) }
             )
         }
 
         uiState.exportProgress?.let { progress ->
             ExportProgressDialog(progress = progress)
+        }
+
+        uiState.komaVaultProgress?.let { progress ->
+            KomaVaultHandoffDialog(progress = progress)
+        }
+
+        uiState.komaVaultInstallChapter?.let { ch ->
+            KomaVaultInstallDialog(
+                chapter = ch,
+                onDismiss = viewModel::dismissKomaVaultInstallDialog,
+                onOpenNow = viewModel::openChapterInKomaVault
+            )
         }
         return
     }
@@ -397,8 +447,11 @@ fun KomaApp(
                                         onSearchQueryChange = viewModel::updateSearchQuery,
                                         onOpenImportSheet = { showImportSheet = true },
                                         onOpenReader = viewModel::openReader,
+                                        onOpenInKomaVault = viewModel::openChapterInKomaVault,
                                         onTranslateChapter = { chapter ->
-                                            viewModel.translateChapter(chapter)
+                                            runWithNotificationPermission {
+                                                viewModel.translateChapter(chapter)
+                                            }
                                         },
                                         onExportChapter = { chapter ->
                                             exportSheetChapter = chapter
@@ -416,7 +469,11 @@ fun KomaApp(
                                         activeModelId = uiState.settings.activeModelId,
                                         onToggleQueueChapter = viewModel::toggleQueueChapter,
                                         onMoveQueuedChapter = viewModel::moveQueuedChapter,
-                                        onStartOrResumeQueue = viewModel::startOrResumeQueue,
+                                        onStartOrResumeQueue = {
+                                            runWithNotificationPermission {
+                                                viewModel.startOrResumeQueue()
+                                            }
+                                        },
                                         onPauseQueue = viewModel::pauseQueue,
                                         onCancelTranslation = viewModel::cancelActiveTranslation,
                                         onClearQueue = viewModel::clearQueue,
@@ -466,7 +523,8 @@ fun KomaApp(
         ExportFormatBottomSheet(
             chapter = ch,
             onDismiss = { exportSheetChapter = null },
-            onSelectFormat = { format -> startExportFormat(ch, format) }
+            onSelectFormat = { format -> startExportFormat(ch, format) },
+            onOpenInKomaVault = { viewModel.openChapterInKomaVault(ch) }
         )
     }
 
@@ -476,6 +534,18 @@ fun KomaApp(
 
     uiState.exportProgress?.let { progress ->
         ExportProgressDialog(progress = progress)
+    }
+
+    uiState.komaVaultProgress?.let { progress ->
+        KomaVaultHandoffDialog(progress = progress)
+    }
+
+    uiState.komaVaultInstallChapter?.let { ch ->
+        KomaVaultInstallDialog(
+            chapter = ch,
+            onDismiss = viewModel::dismissKomaVaultInstallDialog,
+            onOpenNow = viewModel::openChapterInKomaVault
+        )
     }
 }
 

@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.FileDownload
@@ -61,7 +62,8 @@ import com.example.ui.theme.glassBorderBrush
 fun ExportFormatBottomSheet(
     chapter: MangaChapter,
     onDismiss: () -> Unit,
-    onSelectFormat: (ExportFormat) -> Unit
+    onSelectFormat: (ExportFormat) -> Unit,
+    onOpenInKomaVault: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -105,6 +107,76 @@ fun ExportFormatBottomSheet(
             }
 
             Spacer(modifier = Modifier.height(4.dp))
+
+            if (onOpenInKomaVault != null) {
+                Surface(
+                    onClick = {
+                        onDismiss()
+                        onOpenInKomaVault()
+                    },
+                    shape = RoundedCornerShape(18.dp),
+                    color = AuroraSky.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, AuroraSky.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("export_open_komavault_tile")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            color = AuroraSky.copy(alpha = 0.22f),
+                            border = BorderStroke(1.dp, AuroraSky.copy(alpha = 0.50f)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                                    contentDescription = null,
+                                    tint = AuroraSky,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Read in KomaVault",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Open directly in your KomaVault companion reader (or install it in-app)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        Surface(
+                            color = AuroraSky.copy(alpha = 0.22f),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = "APP",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AuroraSky,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
 
             ExportFormat.entries.forEach { format ->
                 ExportFormatTile(

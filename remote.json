@@ -1,7 +1,7 @@
 {
-  "latestVersion": "1.5.0",
-  "latestVersionCode": 6,
-  "releaseNotes": "- Strict 2-pass HD manga rendering: Pass 1 completely wipes 100% of Japanese text & furigana to solid clean white before Pass 2 draws crisp HD English text on top\n- Automatic 1600px+ HD canvas upscaling and 96% JPEG output with subpixel anti-aliased text for razor-sharp lettering\n- Full OCR-to-bubble union matching captures every overlapping Japanese text and furigana column so zero stray glyphs remain\n- Expanded full-width bubble probing and larger bold HD font sizing for effortless readability",
-  "apkUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.5.0/KomaTL-v1.5.0.apk",
-  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.5.0/KomaTL-v1.5.0.apk"
+  "latestVersion": "1.6.0",
+  "latestVersionCode": 7,
+  "releaseNotes": "- Direct \"Read in KomaVault\" handoff: open any translated chapter straight inside KomaVault from the Library, Reader, or Export menu\n- Smart in-app KomaVault installer: if KomaVault is not installed yet, download and install the latest signed KomaVault APK right inside KomaTL\n- Background Translation Foreground Service with live status bar progress notifications (\"Page X/Y translating…\"), progress bar, and Pause/Cancel actions even when KomaTL is minimized",
+  "apkUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.6.0/KomaTL-v1.6.0.apk",
+  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.6.0/KomaTL-v1.6.0.apk"
 }

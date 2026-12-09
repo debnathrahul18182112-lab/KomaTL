@@ -139,4 +139,39 @@
     <string name="cd_remove_from_queue">Remove from queue</string>
     <string name="cd_chapter_cover">Chapter cover artwork</string>
     <string name="cd_empty_library_art">Floating manga panels illustration</string>
+
+    <!-- KomaVault Companion Reader -->
+    <string name="komavault_read_button">Read in KomaVault</string>
+    <string name="komavault_short_label">KomaVault</string>
+    <string name="komavault_install_title">Install KomaVault</string>
+    <string name="komavault_installed_title">KomaVault Ready</string>
+    <string name="komavault_companion_badge">Official Companion Manga Reader</string>
+    <string name="komavault_install_desc">KomaVault is not installed on this device yet. Install KomaVault directly to open and read your translated chapters with smooth webtoon scrolling, RTL/LTR paged reading, and offline library sync.</string>
+    <string name="komavault_installed_desc">KomaVault is now installed! Tap below to open \"%1$s\" directly inside KomaVault.</string>
+    <string name="komavault_install_cta">Install KomaVault</string>
+    <string name="komavault_install_ready">Tap to Install APK</string>
+    <string name="komavault_downloading">Downloading KomaVault…</string>
+    <string name="komavault_read_now">Open in KomaVault</string>
+    <string name="komavault_github_fallback">GitHub Releases</string>
+    <string name="komavault_permission_hint">Enable \"Install unknown apps\" once for KomaTL so Android can install KomaVault.</string>
+    <string name="komavault_opening_title">Opening in KomaVault…</string>
+    <string name="cd_open_in_komavault">Read chapter in KomaVault</string>
+
+    <!-- Background Translation Notifications -->
+    <string name="notif_channel_progress_name">Translation Progress</string>
+    <string name="notif_channel_progress_desc">Live page-by-page progress while translating manga in the background</string>
+    <string name="notif_channel_alerts_name">Translation Status</string>
+    <string name="notif_channel_alerts_desc">Alerts when a manga chapter finishes translating or pauses</string>
+    <string name="notif_translating_chapter_title">Translating %1$s</string>
+    <string name="notif_translating_default_title">KomaTL Background Translation</string>
+    <string name="notif_page_translating">Page %1$d/%2$d translating…</string>
+    <string name="notif_page_typesetting">Page %1$d/%2$d typesetting…</string>
+    <string name="notif_preparing_translation">Preparing manga translation…</string>
+    <string name="notif_translation_done_title">Translation Complete</string>
+    <string name="notif_translation_done_chapter">Finished translating \"%1$s\" (%2$d pages)</string>
+    <string name="notif_translation_done_generic">All queued manga chapters finished translating!</string>
+    <string name="notif_translation_paused_title">Translation Paused</string>
+    <string name="notif_translation_paused_chapter">Paused \"%1$s\" — tap to resume anytime</string>
+    <string name="notif_translation_paused_generic">Translation paused — tap to resume</string>
+    <string name="notif_translation_error_title">Translation Paused</string>
 </resources>

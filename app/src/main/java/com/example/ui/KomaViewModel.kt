@@ -12,6 +12,8 @@ import com.example.data.ExportProgress
 import com.example.data.ExportResult
 import com.example.data.ImportProgress
 import com.example.data.ImportResult
+import com.example.data.KomaVaultBridge
+import com.example.data.KomaVaultOpenResult
 import com.example.data.MangaChapter
 import com.example.data.MangaImporter
 import com.example.data.MangaPageItem
@@ -36,6 +38,8 @@ data class KomaUiState(
     val queueEngine: QueueEngineState = QueueEngineState(),
     val importProgress: ImportProgress? = null,
     val exportProgress: ExportProgress? = null,
+    val komaVaultProgress: ExportProgress? = null,
+    val komaVaultInstallChapter: MangaChapter? = null,
     val activeReaderChapterId: String? = null,
     val readerPages: List<MangaPageItem> = emptyList(),
     val isExporting: Boolean = false,
@@ -240,6 +244,46 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
                 _events.emit(KomaUiEvent.ShowSnackbar(result.message))
             }
         }
+    }
+
+    fun openChapterInKomaVault(chapter: MangaChapter) {
+        if (_uiState.value.komaVaultProgress != null) return
+        if (!KomaVaultBridge.isKomaVaultInstalled(appContext)) {
+            _uiState.update { it.copy(komaVaultInstallChapter = chapter) }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    komaVaultProgress = ExportProgress("Preparing \"${chapter.title}\" for KomaVault…")
+                )
+            }
+            val result = KomaVaultBridge.openChapterInKomaVault(appContext, chapter) { progress ->
+                _uiState.update { it.copy(komaVaultProgress = progress) }
+            }
+            _uiState.update { it.copy(komaVaultProgress = null) }
+            when (result) {
+                is KomaVaultOpenResult.Opened -> {
+                    _events.emit(
+                        KomaUiEvent.ShowSnackbar(
+                            "Opened \"${result.chapterTitle}\" in KomaVault (${result.translatedPages}/${result.totalPages} translated)"
+                        )
+                    )
+                }
+
+                is KomaVaultOpenResult.NotInstalled -> {
+                    _uiState.update { it.copy(komaVaultInstallChapter = result.chapter) }
+                }
+
+                is KomaVaultOpenResult.Error -> {
+                    _events.emit(KomaUiEvent.ShowSnackbar(result.message))
+                }
+            }
+        }
+    }
+
+    fun dismissKomaVaultInstallDialog() {
+        _uiState.update { it.copy(komaVaultInstallChapter = null) }
     }
 
     fun importDocument(uri: Uri) {

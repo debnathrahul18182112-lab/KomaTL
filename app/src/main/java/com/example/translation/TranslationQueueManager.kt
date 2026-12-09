@@ -91,6 +91,8 @@ object TranslationQueueManager {
             )
         }
 
+        TranslationForegroundService.start(appContext)
+
         activeJob = scope.launch {
             runQueueLoop(appContext)
         }

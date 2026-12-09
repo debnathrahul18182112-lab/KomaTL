@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
@@ -72,6 +73,7 @@ import com.example.data.MangaChapter
 import com.example.data.MangaPageItem
 import com.example.ui.theme.AbyssalBackground
 import com.example.ui.theme.AmberWarning
+import com.example.ui.theme.AuroraSky
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.GlassBorderBright
 import com.example.ui.theme.GlassNavSurface
@@ -92,6 +94,7 @@ fun MangaReaderScreen(
     onBack: () -> Unit,
     onRetranslatePage: (pageIndex: Int) -> Unit,
     onOpenExportOptions: () -> Unit,
+    onOpenInKomaVault: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
@@ -297,7 +300,19 @@ fun MangaReaderScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Spacer(modifier = Modifier.width(2.dp))
+
+                    IconButton(
+                        onClick = onOpenInKomaVault,
+                        enabled = pages.isNotEmpty(),
+                        modifier = Modifier.testTag("reader_open_komavault_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                            contentDescription = stringResource(R.string.cd_open_in_komavault),
+                            tint = AuroraSky
+                        )
+                    }
 
                     IconButton(
                         onClick = onOpenExportOptions,
