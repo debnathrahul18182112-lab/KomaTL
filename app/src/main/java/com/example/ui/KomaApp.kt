@@ -1,7 +1,10 @@
 package com.example.ui
 
 import android.Manifest
+import android.accounts.AccountManager
+import android.app.Activity
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -92,6 +95,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
 import com.example.data.ChapterExporter
 import com.example.data.ExportFormat
+import com.example.data.GoogleAccountSyncHelper
 import com.example.data.ImportProgress
 import com.example.data.MangaChapter
 import com.example.ui.screens.ExportFormatBottomSheet
@@ -137,9 +141,17 @@ private enum class KomaTab(
     )
 }
 
+data class IncomingChapterRequest(
+    val id: Long,
+    val uri: Uri,
+    val chapterTitle: String?
+)
+
 @Composable
 fun KomaApp(
-    viewModel: KomaViewModel = viewModel()
+    viewModel: KomaViewModel = viewModel(),
+    incomingRequest: IncomingChapterRequest? = null,
+    onConsumeIncomingRequest: (Long) -> Unit = {}
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -157,6 +169,25 @@ fun KomaApp(
         val action = pendingPostNotifAction
         pendingPostNotifAction = null
         action?.invoke()
+    }
+
+    val googleAccountPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val selectedEmail = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)?.trim()
+            if (!selectedEmail.isNullOrEmpty()) {
+                viewModel.completeGoogleAccountFallbackSignIn(selectedEmail)
+            }
+        }
+    }
+
+    LaunchedEffect(incomingRequest?.id) {
+        val req = incomingRequest ?: return@LaunchedEffect
+        viewModel.closeReader()
+        selectedTab = KomaTab.LIBRARY
+        onConsumeIncomingRequest(req.id)
+        viewModel.importIncomingDocument(req.uri, req.chapterTitle)
     }
 
     fun runWithNotificationPermission(action: () -> Unit) {
@@ -248,6 +279,20 @@ fun KomaApp(
                         message = event.message,
                         duration = SnackbarDuration.Long
                     )
+                }
+
+                KomaUiEvent.LaunchSystemGoogleAccountPicker -> {
+                    runCatching {
+                        googleAccountPickerLauncher.launch(
+                            GoogleAccountSyncHelper.createSystemGoogleAccountPickerIntent()
+                        )
+                    }.onFailure {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = "Could not open Android Google Account chooser.",
+                            duration = SnackbarDuration.Long
+                        )
+                    }
                 }
             }
         }
@@ -444,7 +489,15 @@ fun KomaApp(
                                             null
                                         },
                                         searchQuery = uiState.searchQuery,
+                                        incomingImportedChapter = uiState.incomingImportedChapter,
                                         onSearchQueryChange = viewModel::updateSearchQuery,
+                                        onDismissIncomingBanner = viewModel::dismissIncomingChapterBanner,
+                                        onTranslateIncomingChapter = { chapter ->
+                                            viewModel.dismissIncomingChapterBanner()
+                                            runWithNotificationPermission {
+                                                viewModel.translateChapter(chapter)
+                                            }
+                                        },
                                         onOpenImportSheet = { showImportSheet = true },
                                         onOpenReader = viewModel::openReader,
                                         onOpenInKomaVault = viewModel::openChapterInKomaVault,

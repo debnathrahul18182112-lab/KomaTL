@@ -6,4 +6,13 @@
     <cache-path
         name="komavault_handoff"
         path="komavault_handoff/" />
+    <cache-path
+        name="cache_root"
+        path="." />
+    <files-path
+        name="shared_chapters"
+        path="shared/" />
+    <files-path
+        name="files_root"
+        path="." />
 </paths>

@@ -51,10 +51,12 @@ class MangaImporter(private val context: Context) {
 
     suspend fun importDocument(
         uri: Uri,
+        titleOverride: String? = null,
         onProgress: (ImportProgress) -> Unit = {}
     ): ImportResult = withContext(Dispatchers.IO) {
-        val displayName = resolveDisplayName(uri) ?: "Imported Manga"
-        val cleanTitle = stripExtension(displayName).ifBlank { "Imported Manga" }
+        val displayName = resolveDisplayName(uri) ?: titleOverride?.trim().takeIf { !it.isNullOrBlank() } ?: "Imported Manga"
+        val cleanTitle = titleOverride?.trim()?.takeIf { it.isNotBlank() }
+            ?: stripExtension(displayName).ifBlank { "Imported Manga" }
         val mimeType = context.contentResolver.getType(uri)?.lowercase(Locale.US).orEmpty()
         val extension = displayName.substringAfterLast('.', "").lowercase(Locale.US)
 

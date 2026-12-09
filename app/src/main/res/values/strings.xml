@@ -189,4 +189,9 @@
     <string name="settings_gist_push">Push</string>
     <string name="settings_gist_pull">Pull</string>
     <string name="settings_sha1_copy">Copy App SHA-1</string>
+
+    <!-- Incoming KomaVault Chapter Prompt -->
+    <string name="incoming_chapter_ready_title">Imported &amp; Ready to Translate</string>
+    <string name="incoming_chapter_ready_subtitle">\"%1$s\" (%2$d pages) is ready in your library.</string>
+    <string name="incoming_chapter_translate_cta">Start English Translation Now</string>
 </resources>

@@ -16,6 +16,7 @@ data class SharedGistPushOutcome(
     val gistId: String,
     val syncedAt: Long,
     val chaptersSynced: Int,
+    val preservedKomaVaultKeys: Boolean,
     val message: String
 )
 
@@ -32,16 +33,18 @@ data class SharedGistPullOutcome(
 )
 
 /**
- * Private GitHub Gist Sync compatible with KomaVault's shared Gist!
+ * Non-destructive Private GitHub Gist Sync shared with KomaVault.
  *
- * Uses a dedicated file (`komatl_sync.json`) inside the same private Gist so KomaTL and KomaVault
- * (`komavault_backup.json`) can sync together using the exact same Gist ID without overwriting each other.
+ * When pushing to an existing Gist, ALWAYS fetches the current Gist JSON first and merges
+ * KomaTL's `komatl_chapters` and `komatl_updated_at` (plus `komatl_preferences`) into the existing
+ * JSON object WITHOUT overwriting any KomaVault keys (`comics`, `history`, `koma_vault`,
+ * `savedSites`, `webHistory`, `localProgress`, `blockedDomains`, etc.).
  */
 class SharedGistSyncService {
 
     companion object {
-        const val KOMATL_SYNC_FILENAME = "komatl_sync.json"
         const val KOMAVAULT_BACKUP_FILENAME = "komavault_backup.json"
+        const val KOMATL_SYNC_FILENAME = "komatl_sync.json"
         private const val TIMEOUT_MS = 18_000
     }
 
@@ -58,25 +61,68 @@ class SharedGistSyncService {
             }
 
             val now = System.currentTimeMillis()
-            val payloadJson = buildSyncPayloadJson(settings, chapters, now)
+            val cleanGistId = existingGistId.trim().replace(Regex("[^A-Za-z0-9_-]"), "")
+            val isPatch = cleanGistId.isNotEmpty()
+
+            // 1. ALWAYS fetch existing Gist JSON first before patching so KomaVault's keys are preserved 100%
+            var targetFilename = KOMAVAULT_BACKUP_FILENAME
+            var mergedRootJson = JSONObject()
+            var preservedExistingKeys = false
+
+            if (isPatch) {
+                val existingGistBody = executeGithubRequest(
+                    urlString = "https://api.github.com/gists/$cleanGistId",
+                    method = "GET",
+                    token = cleanToken,
+                    jsonBody = null
+                )
+                val existingGistObj = JSONObject(existingGistBody)
+                val existingFiles = existingGistObj.optJSONObject("files")
+                if (existingFiles != null) {
+                    val existingTargetName = resolvePrimarySharedFilename(existingFiles)
+                    if (existingTargetName != null) {
+                        targetFilename = existingTargetName
+                        val rawContent = existingFiles.optJSONObject(existingTargetName)
+                            ?.optString("content", "")
+                            .orEmpty()
+                        if (rawContent.isNotBlank()) {
+                            mergedRootJson = runCatching { JSONObject(rawContent) }
+                                .getOrElse { JSONObject() }
+                            preservedExistingKeys = mergedRootJson.length() > 0
+                        }
+                    }
+                }
+            }
+
+            // 2. Non-destructively merge KomaTL keys onto the existing JSON object
+            val chaptersArray = buildChaptersArray(chapters)
+            val prefsObj = buildPreferencesObject(settings)
+
+            mergedRootJson.put("komatl_chapters", chaptersArray)
+            mergedRootJson.put("komatl_updated_at", now)
+            mergedRootJson.put("komatl_app_version", BuildConfig.VERSION_NAME)
+            if (settings.signedInEmail.isNotBlank()) {
+                mergedRootJson.put("komatl_account_email", settings.signedInEmail)
+            }
+            mergedRootJson.put("komatl_preferences", prefsObj)
 
             val filesObj = JSONObject().apply {
                 put(
-                    KOMATL_SYNC_FILENAME,
+                    targetFilename,
                     JSONObject().apply {
-                        put("content", payloadJson.toString(2))
+                        put("content", mergedRootJson.toString(2))
                     }
                 )
             }
 
-            val rootBody = JSONObject().apply {
-                put("description", "KomaVault & KomaTL Shared Private Cloud Sync")
-                put("public", false)
+            val requestBody = JSONObject().apply {
+                if (!isPatch) {
+                    put("description", "KomaVault & KomaTL Shared Private Cloud Sync")
+                    put("public", false)
+                }
                 put("files", filesObj)
             }
 
-            val cleanGistId = existingGistId.trim().replace(Regex("[^A-Za-z0-9_-]"), "")
-            val isPatch = cleanGistId.isNotEmpty()
             val endpoint = if (isPatch) {
                 "https://api.github.com/gists/$cleanGistId"
             } else {
@@ -87,7 +133,7 @@ class SharedGistSyncService {
                 urlString = endpoint,
                 method = if (isPatch) "PATCH" else "POST",
                 token = cleanToken,
-                jsonBody = rootBody.toString()
+                jsonBody = requestBody.toString()
             )
 
             val respJson = JSONObject(responseBody)
@@ -97,8 +143,9 @@ class SharedGistSyncService {
                 gistId = returnedId,
                 syncedAt = now,
                 chaptersSynced = chapters.size,
+                preservedKomaVaultKeys = preservedExistingKeys,
                 message = if (isPatch) {
-                    "Synced KomaTL with shared Gist"
+                    "Merged KomaTL into shared Gist"
                 } else {
                     "Created shared private Gist backup"
                 }
@@ -134,44 +181,67 @@ class SharedGistSyncService {
             var translateSfx: Boolean? = null
             var autoRetryRateLimit: Boolean? = null
             var komaTlChaptersInCloud = 0
-
-            val komaTlFile = files.optJSONObject(KOMATL_SYNC_FILENAME)
-            if (komaTlFile != null) {
-                val content = komaTlFile.optString("content", "")
-                if (content.isNotBlank()) {
-                    val data = JSONObject(content)
-                    syncedEmail = data.optString("accountEmail", "").takeIf { it.isNotBlank() }
-                    val prefsObj = data.optJSONObject("preferences")
-                    if (prefsObj != null) {
-                        modelPresetId = prefsObj.optString("modelPreset", "").takeIf { it.isNotBlank() }
-                        customModelId = prefsObj.optString("customModelId", "")
-                        if (prefsObj.has("translateSfx")) {
-                            translateSfx = prefsObj.optBoolean("translateSfx", true)
-                        }
-                        if (prefsObj.has("autoRetryRateLimit")) {
-                            autoRetryRateLimit = prefsObj.optBoolean("autoRetryRateLimit", true)
-                        }
-                    }
-                    komaTlChaptersInCloud = data.optJSONArray("chapters")?.length() ?: 0
-                }
-            }
-
             var komaVaultComics = 0
             var komaVaultSites = 0
-            val komaVaultFile = files.optJSONObject(KOMAVAULT_BACKUP_FILENAME)
-            if (komaVaultFile != null) {
-                val kvContent = komaVaultFile.optString("content", "")
-                if (kvContent.isNotBlank()) {
-                    runCatching {
-                        val kvJson = JSONObject(kvContent)
-                        komaVaultComics = kvJson.optJSONArray("localProgress")?.length() ?: 0
-                        komaVaultSites = kvJson.optJSONArray("savedSites")?.length() ?: 0
-                    }
+            var foundAnyJson = false
+
+            // Inspect primary merged file first (komavault_backup.json or first JSON file), plus legacy komatl_sync.json
+            val candidateNames = buildList {
+                resolvePrimarySharedFilename(files)?.let { add(it) }
+                if (files.has(KOMATL_SYNC_FILENAME) && KOMATL_SYNC_FILENAME !in this) {
+                    add(KOMATL_SYNC_FILENAME)
                 }
             }
 
-            if (komaTlFile == null && komaVaultFile == null) {
-                throw IOException("No KomaTL or KomaVault sync files were found in this Gist.")
+            for (name in candidateNames) {
+                val content = files.optJSONObject(name)?.optString("content", "").orEmpty()
+                if (content.isBlank()) continue
+                val data = runCatching { JSONObject(content) }.getOrNull() ?: continue
+                foundAnyJson = true
+
+                // Read KomaTL merged keys (support both new merged keys and legacy komatl_sync.json keys)
+                if (syncedEmail == null) {
+                    syncedEmail = data.optString("komatl_account_email", "")
+                        .ifBlank { data.optString("accountEmail", "") }
+                        .takeIf { it.isNotBlank() }
+                }
+
+                val prefsObj = data.optJSONObject("komatl_preferences") ?: data.optJSONObject("preferences")
+                if (prefsObj != null && modelPresetId == null) {
+                    modelPresetId = prefsObj.optString("modelPreset", "").takeIf { it.isNotBlank() }
+                    customModelId = prefsObj.optString("customModelId", "")
+                    if (prefsObj.has("translateSfx")) {
+                        translateSfx = prefsObj.optBoolean("translateSfx", true)
+                    }
+                    if (prefsObj.has("autoRetryRateLimit")) {
+                        autoRetryRateLimit = prefsObj.optBoolean("autoRetryRateLimit", true)
+                    }
+                }
+
+                val chaptersArr = data.optJSONArray("komatl_chapters") ?: data.optJSONArray("chapters")
+                if (chaptersArr != null && komaTlChaptersInCloud == 0) {
+                    komaTlChaptersInCloud = chaptersArr.length()
+                }
+
+                // Read KomaVault keys non-destructively for sync status summary
+                val kvComicsCount = data.optJSONArray("localProgress")?.length()
+                    ?: data.optJSONArray("comics")?.length()
+                    ?: data.optJSONObject("koma_vault")?.optJSONArray("comics")?.length()
+                    ?: 0
+                if (kvComicsCount > komaVaultComics) {
+                    komaVaultComics = kvComicsCount
+                }
+
+                val kvSitesCount = data.optJSONArray("savedSites")?.length()
+                    ?: data.optJSONArray("history")?.length()
+                    ?: 0
+                if (kvSitesCount > komaVaultSites) {
+                    komaVaultSites = kvSitesCount
+                }
+            }
+
+            if (!foundAnyJson) {
+                throw IOException("No KomaTL or KomaVault JSON files were found in this Gist.")
             }
 
             SharedGistPullOutcome(
@@ -188,14 +258,24 @@ class SharedGistSyncService {
         }
     }
 
-    private fun buildSyncPayloadJson(
-        settings: AppSettings,
-        chapters: List<MangaChapter>,
-        timestamp: Long
-    ): JSONObject {
-        val chaptersArr = JSONArray()
+    private fun resolvePrimarySharedFilename(files: JSONObject): String? {
+        if (files.has(KOMAVAULT_BACKUP_FILENAME)) return KOMAVAULT_BACKUP_FILENAME
+        val keys = files.keys()
+        var fallbackName: String? = null
+        while (keys.hasNext()) {
+            val key = keys.next()
+            if (key.endsWith(".json", ignoreCase = true) && key != KOMATL_SYNC_FILENAME) {
+                return key
+            }
+            if (fallbackName == null) fallbackName = key
+        }
+        return fallbackName
+    }
+
+    private fun buildChaptersArray(chapters: List<MangaChapter>): JSONArray {
+        val arr = JSONArray()
         chapters.forEach { ch ->
-            chaptersArr.put(
+            arr.put(
                 JSONObject().apply {
                     put("id", ch.id)
                     put("title", ch.title)
@@ -206,24 +286,16 @@ class SharedGistSyncService {
                 }
             )
         }
+        return arr
+    }
 
-        val prefsObj = JSONObject().apply {
+    private fun buildPreferencesObject(settings: AppSettings): JSONObject {
+        return JSONObject().apply {
             put("modelPreset", settings.modelPreset.modelId)
             put("customModelId", settings.customModelId)
             put("activeModelId", settings.activeModelId)
             put("translateSfx", settings.translateSfx)
             put("autoRetryRateLimit", settings.autoRetryRateLimit)
-        }
-
-        return JSONObject().apply {
-            put("schemaVersion", 1)
-            put("app", "KomaTL")
-            put("appVersion", BuildConfig.VERSION_NAME)
-            put("syncedAt", timestamp)
-            put("accountEmail", settings.signedInEmail)
-            put("accountDisplayName", settings.signedInDisplayName)
-            put("preferences", prefsObj)
-            put("chapters", chaptersArr)
         }
     }
 
@@ -236,7 +308,6 @@ class SharedGistSyncService {
         var connection: HttpURLConnection? = null
         try {
             connection = (URL(urlString).openConnection() as HttpURLConnection).apply {
-                // HttpURLConnection on older Android sometimes rejects "PATCH"; use X-HTTP-Method-Override fallback if needed
                 try {
                     requestMethod = method
                 } catch (_: Exception) {

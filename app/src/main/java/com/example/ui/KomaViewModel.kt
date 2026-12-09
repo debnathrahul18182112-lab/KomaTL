@@ -12,6 +12,7 @@ import com.example.data.ExportFormat
 import com.example.data.ExportProgress
 import com.example.data.ExportResult
 import com.example.data.GoogleAccountSyncHelper
+import com.example.data.GoogleSignInOutcome
 import com.example.data.ImportProgress
 import com.example.data.ImportResult
 import com.example.data.KomaVaultBridge
@@ -43,6 +44,7 @@ data class KomaUiState(
     val exportProgress: ExportProgress? = null,
     val komaVaultProgress: ExportProgress? = null,
     val komaVaultInstallChapter: MangaChapter? = null,
+    val incomingImportedChapter: MangaChapter? = null,
     val activeReaderChapterId: String? = null,
     val readerPages: List<MangaPageItem> = emptyList(),
     val isExporting: Boolean = false,
@@ -72,6 +74,7 @@ data class KomaUiState(
 
 sealed interface KomaUiEvent {
     data class ShowSnackbar(val message: String) : KomaUiEvent
+    data object LaunchSystemGoogleAccountPicker : KomaUiEvent
 }
 
 class KomaViewModel(application: Application) : AndroidViewModel(application) {
@@ -253,10 +256,6 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openChapterInKomaVault(chapter: MangaChapter) {
         if (_uiState.value.komaVaultProgress != null) return
-        if (!KomaVaultBridge.isKomaVaultInstalled(appContext)) {
-            _uiState.update { it.copy(komaVaultInstallChapter = chapter) }
-            return
-        }
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
@@ -268,10 +267,18 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
             }
             _uiState.update { it.copy(komaVaultProgress = null) }
             when (result) {
-                is KomaVaultOpenResult.Opened -> {
+                is KomaVaultOpenResult.OpenedInKomaVault -> {
                     _events.emit(
                         KomaUiEvent.ShowSnackbar(
                             "Opened \"${result.chapterTitle}\" in KomaVault (${result.translatedPages}/${result.totalPages} translated)"
+                        )
+                    )
+                }
+
+                is KomaVaultOpenResult.OpenedChooserFallback -> {
+                    _events.emit(
+                        KomaUiEvent.ShowSnackbar(
+                            "Shared \"${result.chapterTitle}-EN.cbz\" (${result.translatedPages}/${result.totalPages} translated)"
                         )
                     )
                 }
@@ -291,6 +298,10 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(komaVaultInstallChapter = null) }
     }
 
+    fun dismissIncomingChapterBanner() {
+        _uiState.update { it.copy(incomingImportedChapter = null) }
+    }
+
     fun importDocument(uri: Uri) {
         if (_uiState.value.importProgress != null) return
         viewModelScope.launch {
@@ -298,7 +309,21 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
             val result = mangaImporter.importDocument(uri) { progress ->
                 _uiState.update { it.copy(importProgress = progress) }
             }
-            handleImportResult(result)
+            handleImportResult(result, fromExternalIntent = false)
+        }
+    }
+
+    fun importIncomingDocument(uri: Uri, chapterTitle: String?) {
+        viewModelScope.launch {
+            val label = chapterTitle?.takeIf { it.isNotBlank() } ?: "incoming chapter"
+            _uiState.update { it.copy(importProgress = ImportProgress("Importing $label…")) }
+            val result = mangaImporter.importDocument(
+                uri = uri,
+                titleOverride = chapterTitle
+            ) { progress ->
+                _uiState.update { it.copy(importProgress = progress) }
+            }
+            handleImportResult(result, fromExternalIntent = true)
         }
     }
 
@@ -315,7 +340,10 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun handleImportResult(result: ImportResult) {
+    private suspend fun handleImportResult(
+        result: ImportResult,
+        fromExternalIntent: Boolean = false
+    ) {
         when (result) {
             is ImportResult.Success -> {
                 val updated = chapterRepository.addChapter(result.chapter)
@@ -323,7 +351,8 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         chapters = updated.chapters,
                         queuedChapterIds = updated.queuedChapterIds,
-                        importProgress = null
+                        importProgress = null,
+                        incomingImportedChapter = if (fromExternalIntent) result.chapter else it.incomingImportedChapter
                     )
                 }
                 _events.emit(
@@ -461,22 +490,42 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
         if (_uiState.value.isSyncing) return
         viewModelScope.launch {
             _uiState.update { it.copy(isSyncing = true) }
-            val result = GoogleAccountSyncHelper.signInWithGoogle(activityContext)
+            val outcome = GoogleAccountSyncHelper.signInWithGoogle(activityContext)
             _uiState.update { it.copy(isSyncing = false) }
-            result.fold(
-                onSuccess = { account ->
+            when (outcome) {
+                is GoogleSignInOutcome.Success -> {
                     val updated = settingsRepository.saveGoogleAccount(
-                        email = account.email,
-                        displayName = account.displayName,
-                        photoUrl = account.photoUrl
+                        email = outcome.account.email,
+                        displayName = outcome.account.displayName,
+                        photoUrl = outcome.account.photoUrl
                     )
                     _uiState.update { it.copy(settings = updated) }
-                    _events.emit(KomaUiEvent.ShowSnackbar("Signed in as ${account.email}"))
-                },
-                onFailure = { error ->
-                    _events.emit(KomaUiEvent.ShowSnackbar(error.message ?: "Google Sign-In unavailable"))
+                    _events.emit(KomaUiEvent.ShowSnackbar("Signed in as ${outcome.account.email}"))
                 }
-            )
+
+                GoogleSignInOutcome.Canceled -> {
+                    _events.emit(KomaUiEvent.ShowSnackbar("Google Sign-In was canceled."))
+                }
+
+                GoogleSignInOutcome.FallbackToAccountPicker -> {
+                    _events.emit(KomaUiEvent.LaunchSystemGoogleAccountPicker)
+                }
+            }
+        }
+    }
+
+    fun completeGoogleAccountFallbackSignIn(email: String) {
+        val cleaned = email.trim()
+        if (cleaned.isEmpty()) return
+        val displayName = cleaned.substringBefore("@").ifBlank { "Google Account" }
+        val updated = settingsRepository.saveGoogleAccount(
+            email = cleaned,
+            displayName = displayName,
+            photoUrl = ""
+        )
+        _uiState.update { it.copy(settings = updated) }
+        viewModelScope.launch {
+            _events.emit(KomaUiEvent.ShowSnackbar("Signed in as $cleaned"))
         }
     }
 

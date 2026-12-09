@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -30,7 +31,13 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 sealed interface KomaVaultOpenResult {
-    data class Opened(
+    data class OpenedInKomaVault(
+        val chapterTitle: String,
+        val translatedPages: Int,
+        val totalPages: Int
+    ) : KomaVaultOpenResult
+
+    data class OpenedChooserFallback(
         val chapterTitle: String,
         val translatedPages: Int,
         val totalPages: Int
@@ -42,14 +49,15 @@ sealed interface KomaVaultOpenResult {
 }
 
 /**
- * Companion-app bridge connecting KomaTL to KomaVault (com.rahuldebnath.komavault).
+ * Outgoing 2-way companion bridge connecting KomaTL to KomaVault (com.rahuldebnath.komavault).
  *
- * - Detects whether KomaVault is installed on the device.
- * - Packages a chapter (translated pages preferred, originals as fallback) into a clean
- *   temporary .cbz archive and hands it straight to KomaVault via FileProvider ACTION_VIEW,
- *   which KomaVault automatically imports and opens immediately in its reader.
- * - If KomaVault is not installed, streams the latest signed KomaVault APK right inside KomaTL
- *   and launches Android's native Package Installer.
+ * - Packages a chapter's translated pages (falling back to originals for untranslated pages) into
+ *   `<filesDir>/shared/<ChapterTitle>-EN.cbz`.
+ * - Resolves a `content://` URI via `FileProvider.getUriForFile` (`${applicationId}.fileprovider`).
+ * - Launches `com.rahuldebnath.komavault` directly via `ACTION_VIEW` / `ACTION_SEND` with
+ *   `FLAG_GRANT_READ_URI_PERMISSION` and `application/zip`, falling back to `Intent.createChooser`
+ *   when KomaVault is not installed.
+ * - Also provides in-app KomaVault APK download & installation utilities.
  */
 object KomaVaultBridge {
 
@@ -64,12 +72,12 @@ object KomaVaultBridge {
     private const val KOMAVAULT_GITHUB_API_URL =
         "https://api.github.com/repos/$KOMAVAULT_REPO_SLUG/releases/latest"
 
-    private const val HANDOFF_CACHE_SUBDIR = "komavault_handoff"
+    private const val SHARED_FILES_SUBDIR = "shared"
     private const val UPDATES_CACHE_SUBDIR = "updates"
     private const val TIMEOUT_MS = 20_000
     private const val DOWNLOAD_READ_TIMEOUT_MS = 45_000
     private const val MAX_REDIRECTS = 8
-    private const val MAX_CACHED_HANDOFF_FILES = 2
+    private const val MAX_SHARED_ARCHIVE_FILES = 3
 
     fun isKomaVaultInstalled(context: Context): Boolean {
         val pm = context.packageManager
@@ -97,10 +105,6 @@ object KomaVaultBridge {
         chapter: MangaChapter,
         onProgress: (ExportProgress) -> Unit = {}
     ): KomaVaultOpenResult = withContext(Dispatchers.IO) {
-        if (!isKomaVaultInstalled(context)) {
-            return@withContext KomaVaultOpenResult.NotInstalled(chapter)
-        }
-
         try {
             val repo = ChapterRepository(context)
             val pages = repo.getChapterPages(chapter.id)
@@ -110,12 +114,13 @@ object KomaVaultBridge {
                 )
             }
 
-            val handoffDir = File(context.cacheDir, HANDOFF_CACHE_SUBDIR).apply { mkdirs() }
-            pruneOldHandoffArchives(handoffDir)
+            // Package into <filesDir>/shared/<ChapterTitle>-EN.cbz
+            val sharedDir = File(context.filesDir, SHARED_FILES_SUBDIR).apply { mkdirs() }
+            pruneOldSharedArchives(sharedDir)
 
             val safeName = sanitizeTitle(chapter.title)
-            val targetCbz = File(handoffDir, "$safeName-EN.cbz")
-            val tempCbz = File(handoffDir, "$safeName-EN.cbz.part")
+            val targetCbz = File(sharedDir, "$safeName-EN.cbz")
+            val tempCbz = File(sharedDir, "$safeName-EN.cbz.part")
 
             var translatedCount = 0
             ZipOutputStream(BufferedOutputStream(FileOutputStream(tempCbz))).use { zos ->
@@ -123,7 +128,7 @@ object KomaVaultBridge {
                     ensureActive()
                     onProgress(
                         ExportProgress(
-                            status = "Preparing page ${idx + 1} of ${pages.size} for KomaVault…",
+                            status = "Packaging page ${idx + 1} of ${pages.size} for KomaVault…",
                             currentPage = idx + 1,
                             totalPages = pages.size
                         )
@@ -158,29 +163,43 @@ object KomaVaultBridge {
                 targetCbz
             )
 
-            // Explicitly grant read access to KomaVault for this FileProvider URI
-            context.grantUriPermission(
-                KOMAVAULT_PACKAGE,
-                contentUri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
+            val komaVaultInstalled = isKomaVaultInstalled(context)
+            if (komaVaultInstalled) {
+                context.grantUriPermission(
+                    KOMAVAULT_PACKAGE,
+                    contentUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
 
-            val launched = withContext(Dispatchers.Main) {
-                launchKomaVaultViewIntent(context, contentUri, "application/x-cbz") ||
-                    launchKomaVaultViewIntent(context, contentUri, "application/vnd.comicbook+zip") ||
-                    launchKomaVaultViewIntent(context, contentUri, "application/zip")
+                val launchedDirectly = withContext(Dispatchers.Main) {
+                    launchKomaVaultViewIntent(context, contentUri, "application/zip", chapter.title) ||
+                        launchKomaVaultViewIntent(context, contentUri, "application/x-cbz", chapter.title) ||
+                        launchKomaVaultViewIntent(context, contentUri, "application/vnd.comicbook+zip", chapter.title) ||
+                        launchKomaVaultSendIntent(context, contentUri, "application/zip", chapter.title)
+                }
+
+                if (launchedDirectly) {
+                    return@withContext KomaVaultOpenResult.OpenedInKomaVault(
+                        chapterTitle = chapter.title,
+                        translatedPages = translatedCount,
+                        totalPages = pages.size
+                    )
+                }
             }
 
-            if (launched) {
-                KomaVaultOpenResult.Opened(
+            // Fallback to system chooser when KomaVault is not installed (or could not accept direct handoff)
+            val chooserLaunched = withContext(Dispatchers.Main) {
+                launchSystemChooserFallback(context, contentUri, chapter.title)
+            }
+
+            if (chooserLaunched) {
+                KomaVaultOpenResult.OpenedChooserFallback(
                     chapterTitle = chapter.title,
                     translatedPages = translatedCount,
                     totalPages = pages.size
                 )
             } else {
-                KomaVaultOpenResult.Error(
-                    "KomaVault could not open this chapter directly. Try updating KomaVault to the latest version."
-                )
+                KomaVaultOpenResult.NotInstalled(chapter)
             }
         } catch (e: CancellationException) {
             throw e
@@ -194,12 +213,15 @@ object KomaVaultBridge {
     private fun launchKomaVaultViewIntent(
         context: Context,
         contentUri: Uri,
-        mimeType: String
+        mimeType: String,
+        chapterTitle: String
     ): Boolean {
         return try {
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(contentUri, mimeType)
                 setPackage(KOMAVAULT_PACKAGE)
+                putExtra("chapter_title", chapterTitle)
+                clipData = ClipData.newRawUri(chapterTitle, contentUri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -208,6 +230,57 @@ object KomaVaultBridge {
             true
         } catch (_: ActivityNotFoundException) {
             false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun launchKomaVaultSendIntent(
+        context: Context,
+        contentUri: Uri,
+        mimeType: String,
+        chapterTitle: String
+    ): Boolean {
+        return try {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                setPackage(KOMAVAULT_PACKAGE)
+                putExtra(Intent.EXTRA_STREAM, contentUri)
+                putExtra(Intent.EXTRA_TITLE, chapterTitle)
+                putExtra("chapter_title", chapterTitle)
+                clipData = ClipData.newRawUri(chapterTitle, contentUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun launchSystemChooserFallback(
+        context: Context,
+        contentUri: Uri,
+        chapterTitle: String
+    ): Boolean {
+        return try {
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/zip"
+                putExtra(Intent.EXTRA_STREAM, contentUri)
+                putExtra(Intent.EXTRA_TITLE, "$chapterTitle-EN.cbz")
+                putExtra("chapter_title", chapterTitle)
+                clipData = ClipData.newRawUri(chapterTitle, contentUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(shareIntent, "Open \"$chapterTitle\" in a manga reader").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(chooser)
+            true
         } catch (_: Exception) {
             false
         }
@@ -317,7 +390,6 @@ object KomaVaultBridge {
 
     private fun resolveLiveApkUrls(): List<String> {
         val urls = mutableListOf<String>()
-        // 1. Check KomaVault's remote.json
         httpGet("$KOMAVAULT_REMOTE_JSON_URL?t=${System.currentTimeMillis()}")?.let { body ->
             runCatching {
                 val json = JSONObject(body)
@@ -329,7 +401,6 @@ object KomaVaultBridge {
                 }
             }
         }
-        // 2. Check GitHub Releases API latest assets
         httpGet(KOMAVAULT_GITHUB_API_URL)?.let { body ->
             runCatching {
                 val json = JSONObject(body)
@@ -485,10 +556,10 @@ object KomaVaultBridge {
         }
     }
 
-    private fun pruneOldHandoffArchives(dir: File) {
+    private fun pruneOldSharedArchives(dir: File) {
         val files = dir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() }
             ?: return
-        files.drop(MAX_CACHED_HANDOFF_FILES).forEach { old ->
+        files.drop(MAX_SHARED_ARCHIVE_FILES).forEach { old ->
             runCatching { old.delete() }
         }
     }

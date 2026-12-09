@@ -1,7 +1,7 @@
 {
-  "latestVersion": "1.7.0",
-  "latestVersionCode": 8,
-  "releaseNotes": "- 1-Tap Native Google Sign-In via Jetpack Credential Manager using the exact same GOOGLE_WEB_CLIENT_ID as KomaVault\n- Shared Private GitHub Gist Cloud Sync: use the same GitHub Token and Private Gist ID as KomaVault to sync both apps together without overwriting KomaVault data\n- Built-in one-tap App SHA-1 fingerprint copy helper in Settings for effortless OAuth client setup\n- Includes KomaVault direct chapter handoff, in-app KomaVault installer, and background translation progress notifications",
-  "apkUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.7.0/KomaTL-v1.7.0.apk",
-  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.7.0/KomaTL-v1.7.0.apk"
+  "latestVersion": "1.8.0",
+  "latestVersionCode": 9,
+  "releaseNotes": "- Fixed Google Sign-In alert: automatically falls back to Android's system Google account picker when Credential Manager has no credential or an unregistered client ID\n- Full 2-way KomaVault integration: receive chapters directly from KomaVault via ACTION_IMPORT_FOR_TRANSLATION, ACTION_SEND, or ACTION_VIEW with an instant \"Start English Translation Now\" prompt\n- Outgoing \"Read in KomaVault\" FileProvider handoff packages translated chapters into filesDir/shared/<Title>-EN.cbz and opens directly in KomaVault (with system chooser fallback)\n- Non-destructive Shared GitHub Gist Sync: fetches existing Gist JSON first and merges komatl_chapters & komatl_updated_at without overwriting KomaVault data",
+  "apkUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.8.0/KomaTL-v1.8.0.apk",
+  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.8.0/KomaTL-v1.8.0.apk"
 }

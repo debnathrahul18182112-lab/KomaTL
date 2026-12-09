@@ -111,7 +111,10 @@ fun LibraryScreen(
     queuedChapterIds: Set<String>,
     activeTranslatingChapterId: String?,
     searchQuery: String,
+    incomingImportedChapter: MangaChapter? = null,
     onSearchQueryChange: (String) -> Unit,
+    onDismissIncomingBanner: () -> Unit = {},
+    onTranslateIncomingChapter: (MangaChapter) -> Unit = {},
     onOpenImportSheet: () -> Unit,
     onOpenReader: (MangaChapter) -> Unit,
     onOpenInKomaVault: (MangaChapter) -> Unit,
@@ -239,6 +242,96 @@ fun LibraryScreen(
                     unfocusedContainerColor = GlassSurface
                 )
             )
+        }
+
+        AnimatedVisibility(
+            visible = incomingImportedChapter != null,
+            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+            exit = shrinkVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeOut()
+        ) {
+            incomingImportedChapter?.let { imported ->
+                GlassCard(
+                    shape = RoundedCornerShape(20.dp),
+                    containerColor = GlassSurfaceElevated,
+                    accentBorderColor = AuroraTeal,
+                    contentPadding = 14.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 12.dp)
+                        .testTag("incoming_chapter_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = AuroraTeal,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.incoming_chapter_ready_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.incoming_chapter_ready_subtitle,
+                                    imported.title,
+                                    imported.totalPages
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = onDismissIncomingBanner,
+                            modifier = Modifier.testTag("incoming_banner_dismiss_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(R.string.library_cancel),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Button(
+                        onClick = { onTranslateIncomingChapter(imported) },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AuroraTeal,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .testTag("incoming_translate_now_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Translate,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.incoming_chapter_translate_cta),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
         }
 
         if (totalChapterCount == 0) {

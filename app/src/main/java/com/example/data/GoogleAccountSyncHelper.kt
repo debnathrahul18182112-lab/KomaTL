@@ -1,6 +1,8 @@
 package com.example.data
 
+import android.accounts.AccountManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.credentials.ClearCredentialStateRequest
@@ -27,19 +29,32 @@ data class SigningFingerprints(
     val sha256: String
 )
 
+sealed interface GoogleSignInOutcome {
+    data class Success(val account: SignedInGoogleAccount) : GoogleSignInOutcome
+    data object Canceled : GoogleSignInOutcome
+    data object FallbackToAccountPicker : GoogleSignInOutcome
+}
+
 /**
- * 1-Tap Native Android Google Account Picker via Jetpack Credential Manager.
- * Uses the exact same GOOGLE_WEB_CLIENT_ID as KomaVault so both apps share one identity.
+ * 1-Tap Native Android Google Sign-In via Jetpack Credential Manager, with seamless automatic
+ * fallback to Android's zero-permission system AccountManager Google account chooser whenever
+ * Credential Manager throws NoCredentialException / GetCredentialException (e.g. unregistered
+ * client ID for com.rahuldebnath.komatl) instead of showing a misleading error alert.
  */
 object GoogleAccountSyncHelper {
 
     suspend fun signInWithGoogle(
         activityContext: Context
-    ): Result<SignedInGoogleAccount> {
+    ): GoogleSignInOutcome {
+        val clientId = BuildConfig.GOOGLE_WEB_CLIENT_ID.trim()
+        if (clientId.isEmpty()) {
+            return GoogleSignInOutcome.FallbackToAccountPicker
+        }
+
         return try {
             val credentialManager = CredentialManager.create(activityContext)
             val googleIdOption = GetGoogleIdOption.Builder()
-                .setServerClientId(BuildConfig.GOOGLE_WEB_CLIENT_ID)
+                .setServerClientId(clientId)
                 .setFilterByAuthorizedAccounts(false)
                 .setAutoSelectEnabled(false)
                 .build()
@@ -58,7 +73,7 @@ object GoogleAccountSyncHelper {
                 credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
             ) {
                 val tokenCredential = GoogleIdTokenCredential.createFrom(credential.data)
-                Result.success(
+                GoogleSignInOutcome.Success(
                     SignedInGoogleAccount(
                         email = tokenCredential.id,
                         displayName = tokenCredential.displayName ?: tokenCredential.id.substringBefore("@"),
@@ -67,27 +82,33 @@ object GoogleAccountSyncHelper {
                     )
                 )
             } else {
-                Result.failure(IllegalStateException("Unexpected credential type returned by Google."))
+                GoogleSignInOutcome.FallbackToAccountPicker
             }
         } catch (_: GetCredentialCancellationException) {
-            Result.failure(IllegalStateException("Google Sign-In was canceled."))
+            GoogleSignInOutcome.Canceled
         } catch (_: NoCredentialException) {
-            Result.failure(
-                IllegalStateException(
-                    "No Google account found on this device. Please add a Google account in Android Settings."
-                )
-            )
-        } catch (e: GetCredentialException) {
-            Result.failure(
-                IllegalStateException(
-                    e.errorMessage?.toString()
-                        ?: e.message
-                        ?: "Google Sign-In failed. Please try again."
-                )
-            )
-        } catch (e: Throwable) {
-            Result.failure(IllegalStateException(e.message ?: "Google Sign-In could not start."))
+            // Never show a misleading "No Google account found" error — fall back cleanly to system chooser
+            GoogleSignInOutcome.FallbackToAccountPicker
+        } catch (_: GetCredentialException) {
+            GoogleSignInOutcome.FallbackToAccountPicker
+        } catch (_: Throwable) {
+            GoogleSignInOutcome.FallbackToAccountPicker
         }
+    }
+
+    /**
+     * Zero-permission Android system Google account picker intent.
+     */
+    fun createSystemGoogleAccountPickerIntent(): Intent {
+        return AccountManager.newChooseAccountIntent(
+            null,
+            null,
+            arrayOf("com.google"),
+            null,
+            null,
+            null,
+            null
+        )
     }
 
     suspend fun signOut(context: Context) {
