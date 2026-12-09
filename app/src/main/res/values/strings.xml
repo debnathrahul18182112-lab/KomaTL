@@ -174,4 +174,19 @@
     <string name="notif_translation_paused_chapter">Paused \"%1$s\" — tap to resume anytime</string>
     <string name="notif_translation_paused_generic">Translation paused — tap to resume</string>
     <string name="notif_translation_error_title">Translation Paused</string>
+
+    <!-- Account & Cross-App Sync (Shared with KomaVault) -->
+    <string name="settings_account_sync">Account &amp; KomaVault Sync</string>
+    <string name="settings_account_sync_desc">Sign in with the same Google account used in KomaVault to keep both apps linked.</string>
+    <string name="settings_google_signin">Sign in with Google</string>
+    <string name="settings_google_signout">Sign Out</string>
+    <string name="settings_sync_now">Sync Now</string>
+    <string name="settings_gist_sync">Shared Cloud Sync (GitHub Gist)</string>
+    <string name="settings_gist_sync_desc">Use the exact same GitHub Token &amp; Private Gist ID as KomaVault — both apps sync cleanly inside one shared Gist.</string>
+    <string name="settings_gist_token_label">GitHub Personal Access Token (gist scope)</string>
+    <string name="settings_gist_id_label">Shared Private Gist ID (blank to create)</string>
+    <string name="settings_gist_save">Save</string>
+    <string name="settings_gist_push">Push</string>
+    <string name="settings_gist_pull">Pull</string>
+    <string name="settings_sha1_copy">Copy App SHA-1</string>
 </resources>

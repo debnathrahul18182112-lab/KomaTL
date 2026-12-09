@@ -121,6 +121,13 @@ private const val AI_STUDIO_API_KEY_URL = "https://aistudio.google.com/apikey"
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
+    isSyncing: Boolean,
+    onSignInGoogle: () -> Unit,
+    onSyncNow: () -> Unit,
+    onSignOutGoogle: () -> Unit,
+    onSaveGistConfig: (token: String, gistId: String) -> Unit,
+    onPushGist: (token: String, gistId: String) -> Unit,
+    onPullGist: (token: String, gistId: String) -> Unit,
     onAddApiKey: (key: String, label: String) -> Unit,
     onDeleteApiKey: (id: String) -> Unit,
     onMoveApiKey: (id: String, delta: Int) -> Unit,
@@ -215,6 +222,27 @@ fun SettingsScreen(
                     text = stringResource(R.string.settings_title),
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground
+                )
+            }
+
+            // 0. Account & Cross-App Sync (Shared with KomaVault)
+            item(key = "google_account_sync_section") {
+                GoogleAccountSyncCard(
+                    settings = settings,
+                    isSyncing = isSyncing,
+                    onSignInGoogle = onSignInGoogle,
+                    onSyncNow = onSyncNow,
+                    onSignOutGoogle = onSignOutGoogle
+                )
+            }
+
+            item(key = "shared_gist_sync_section") {
+                SharedGistSyncCard(
+                    settings = settings,
+                    isSyncing = isSyncing,
+                    onSaveGistConfig = onSaveGistConfig,
+                    onPushGist = onPushGist,
+                    onPullGist = onPullGist
                 )
             }
 

@@ -484,6 +484,13 @@ fun KomaApp(
                                 KomaTab.SETTINGS -> {
                                     SettingsScreen(
                                         settings = uiState.settings,
+                                        isSyncing = uiState.isSyncing,
+                                        onSignInGoogle = { viewModel.signInWithGoogle(context) },
+                                        onSyncNow = viewModel::syncNow,
+                                        onSignOutGoogle = viewModel::signOutGoogle,
+                                        onSaveGistConfig = viewModel::saveGistConfig,
+                                        onPushGist = viewModel::pushGistBackup,
+                                        onPullGist = viewModel::pullGistBackup,
                                         onAddApiKey = viewModel::addApiKey,
                                         onDeleteApiKey = viewModel::deleteApiKey,
                                         onMoveApiKey = viewModel::moveApiKey,

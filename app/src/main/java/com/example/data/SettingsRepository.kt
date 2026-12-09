@@ -22,6 +22,12 @@ class SettingsRepository(context: Context) {
         private const val KEY_CUSTOM_MODEL = "gemini_custom_model"
         private const val KEY_TRANSLATE_SFX = "translate_sfx"
         private const val KEY_AUTO_RETRY_429 = "auto_retry_429"
+        private const val KEY_SIGNED_IN_EMAIL = "google_signed_in_email"
+        private const val KEY_SIGNED_IN_NAME = "google_signed_in_name"
+        private const val KEY_SIGNED_IN_PHOTO = "google_signed_in_photo"
+        private const val KEY_GIST_TOKEN = "shared_gist_token"
+        private const val KEY_GIST_ID = "shared_gist_id"
+        private const val KEY_LAST_SYNC_AT = "shared_last_sync_at"
     }
 
     fun loadSettings(): AppSettings {
@@ -32,13 +38,25 @@ class SettingsRepository(context: Context) {
 
         val translateSfx = prefs.getBoolean(KEY_TRANSLATE_SFX, true)
         val autoRetry = prefs.getBoolean(KEY_AUTO_RETRY_429, true)
+        val email = prefs.getString(KEY_SIGNED_IN_EMAIL, "").orEmpty()
+        val displayName = prefs.getString(KEY_SIGNED_IN_NAME, "").orEmpty()
+        val photoUrl = prefs.getString(KEY_SIGNED_IN_PHOTO, "").orEmpty()
+        val gistToken = prefs.getString(KEY_GIST_TOKEN, "").orEmpty()
+        val gistId = prefs.getString(KEY_GIST_ID, "").orEmpty()
+        val lastSyncAt = prefs.getLong(KEY_LAST_SYNC_AT, 0L)
 
         return AppSettings(
             apiKeys = keys,
             modelPreset = preset,
             customModelId = customModel,
             translateSfx = translateSfx,
-            autoRetryRateLimit = autoRetry
+            autoRetryRateLimit = autoRetry,
+            signedInEmail = email,
+            signedInDisplayName = displayName,
+            signedInPhotoUrl = photoUrl,
+            gistToken = gistToken,
+            gistId = gistId,
+            lastSyncAt = lastSyncAt
         )
     }
 
@@ -111,6 +129,61 @@ class SettingsRepository(context: Context) {
 
     fun updateAutoRetryRateLimit(enabled: Boolean): AppSettings {
         prefs.edit().putBoolean(KEY_AUTO_RETRY_429, enabled).apply()
+        return loadSettings()
+    }
+
+    fun saveGoogleAccount(email: String, displayName: String, photoUrl: String): AppSettings {
+        prefs.edit()
+            .putString(KEY_SIGNED_IN_EMAIL, email.trim())
+            .putString(KEY_SIGNED_IN_NAME, displayName.trim())
+            .putString(KEY_SIGNED_IN_PHOTO, photoUrl.trim())
+            .apply()
+        return loadSettings()
+    }
+
+    fun clearGoogleAccount(): AppSettings {
+        prefs.edit()
+            .remove(KEY_SIGNED_IN_EMAIL)
+            .remove(KEY_SIGNED_IN_NAME)
+            .remove(KEY_SIGNED_IN_PHOTO)
+            .apply()
+        return loadSettings()
+    }
+
+    fun saveGistConfig(token: String, gistId: String): AppSettings {
+        prefs.edit()
+            .putString(KEY_GIST_TOKEN, token.trim())
+            .putString(KEY_GIST_ID, gistId.trim())
+            .apply()
+        return loadSettings()
+    }
+
+    fun updateLastSyncAt(timestamp: Long): AppSettings {
+        prefs.edit().putLong(KEY_LAST_SYNC_AT, timestamp).apply()
+        return loadSettings()
+    }
+
+    fun applyPulledSyncPreferences(
+        modelPresetId: String?,
+        customModelId: String?,
+        translateSfx: Boolean?,
+        autoRetryRateLimit: Boolean?,
+        syncedAt: Long
+    ): AppSettings {
+        val editor = prefs.edit().putLong(KEY_LAST_SYNC_AT, syncedAt)
+        if (!modelPresetId.isNullOrBlank()) {
+            editor.putString(KEY_MODEL_PRESET, ModelPreset.fromStored(modelPresetId).modelId)
+        }
+        if (customModelId != null) {
+            editor.putString(KEY_CUSTOM_MODEL, customModelId)
+        }
+        if (translateSfx != null) {
+            editor.putBoolean(KEY_TRANSLATE_SFX, translateSfx)
+        }
+        if (autoRetryRateLimit != null) {
+            editor.putBoolean(KEY_AUTO_RETRY_429, autoRetryRateLimit)
+        }
+        editor.apply()
         return loadSettings()
     }
 

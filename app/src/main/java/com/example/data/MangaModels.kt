@@ -97,7 +97,13 @@ data class AppSettings(
     val modelPreset: ModelPreset = ModelPreset.GEMINI_3_5_FLASH_LITE,
     val customModelId: String = "",
     val translateSfx: Boolean = true,
-    val autoRetryRateLimit: Boolean = true
+    val autoRetryRateLimit: Boolean = true,
+    val signedInEmail: String = "",
+    val signedInDisplayName: String = "",
+    val signedInPhotoUrl: String = "",
+    val gistToken: String = "",
+    val gistId: String = "",
+    val lastSyncAt: Long = 0L
 ) {
     val activeModelId: String
         get() = if (modelPreset == ModelPreset.CUSTOM) {
@@ -105,6 +111,12 @@ data class AppSettings(
         } else {
             modelPreset.modelId
         }
+
+    val isGoogleSignedIn: Boolean
+        get() = signedInEmail.isNotBlank()
+
+    val hasGistConfig: Boolean
+        get() = gistToken.isNotBlank()
 }
 
 data class ImportProgress(

@@ -37,3 +37,9 @@
 # ML Kit On-Device Japanese Text Recognition
 -keep class com.google.mlkit.** { *; }
 -dontwarn com.google.mlkit.**
+
+# Android Credential Manager & Google Identity Services
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+-dontwarn androidx.credentials.**
+-dontwarn com.google.android.libraries.identity.googleid.**

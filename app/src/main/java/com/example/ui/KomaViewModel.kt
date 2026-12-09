@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -10,6 +11,7 @@ import com.example.data.ChapterRepository
 import com.example.data.ExportFormat
 import com.example.data.ExportProgress
 import com.example.data.ExportResult
+import com.example.data.GoogleAccountSyncHelper
 import com.example.data.ImportProgress
 import com.example.data.ImportResult
 import com.example.data.KomaVaultBridge
@@ -19,6 +21,7 @@ import com.example.data.MangaImporter
 import com.example.data.MangaPageItem
 import com.example.data.ModelPreset
 import com.example.data.SettingsRepository
+import com.example.data.SharedGistSyncService
 import com.example.translation.QueueEngineEvent
 import com.example.translation.QueueEngineState
 import com.example.translation.TranslationQueueManager
@@ -43,6 +46,7 @@ data class KomaUiState(
     val activeReaderChapterId: String? = null,
     val readerPages: List<MangaPageItem> = emptyList(),
     val isExporting: Boolean = false,
+    val isSyncing: Boolean = false,
     val searchQuery: String = "",
     val isLoaded: Boolean = false
 ) {
@@ -77,6 +81,7 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsRepository = SettingsRepository(appContext)
     private val mangaImporter = MangaImporter(appContext)
     private val chapterExporter = ChapterExporter(appContext)
+    private val sharedGistSync = SharedGistSyncService()
 
     private val _uiState = MutableStateFlow(KomaUiState())
     val uiState: StateFlow<KomaUiState> = _uiState.asStateFlow()
@@ -450,5 +455,157 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
     fun setAutoRetryRateLimit(enabled: Boolean) {
         val updated = settingsRepository.updateAutoRetryRateLimit(enabled)
         _uiState.update { it.copy(settings = updated) }
+    }
+
+    fun signInWithGoogle(activityContext: Context) {
+        if (_uiState.value.isSyncing) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSyncing = true) }
+            val result = GoogleAccountSyncHelper.signInWithGoogle(activityContext)
+            _uiState.update { it.copy(isSyncing = false) }
+            result.fold(
+                onSuccess = { account ->
+                    val updated = settingsRepository.saveGoogleAccount(
+                        email = account.email,
+                        displayName = account.displayName,
+                        photoUrl = account.photoUrl
+                    )
+                    _uiState.update { it.copy(settings = updated) }
+                    _events.emit(KomaUiEvent.ShowSnackbar("Signed in as ${account.email}"))
+                },
+                onFailure = { error ->
+                    _events.emit(KomaUiEvent.ShowSnackbar(error.message ?: "Google Sign-In unavailable"))
+                }
+            )
+        }
+    }
+
+    fun signOutGoogle() {
+        viewModelScope.launch {
+            GoogleAccountSyncHelper.signOut(appContext)
+            val updated = settingsRepository.clearGoogleAccount()
+            _uiState.update { it.copy(settings = updated) }
+            _events.emit(KomaUiEvent.ShowSnackbar("Signed out of Google account"))
+        }
+    }
+
+    fun syncNow() {
+        if (_uiState.value.isSyncing) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSyncing = true) }
+            val currentSettings = settingsRepository.loadSettings()
+            val chapters = _uiState.value.chapters
+            if (currentSettings.hasGistConfig) {
+                val result = sharedGistSync.pushToSharedGist(
+                    token = currentSettings.gistToken,
+                    existingGistId = currentSettings.gistId,
+                    settings = currentSettings,
+                    chapters = chapters
+                )
+                _uiState.update { it.copy(isSyncing = false) }
+                result.fold(
+                    onSuccess = { outcome ->
+                        var updated = settingsRepository.saveGistConfig(
+                            currentSettings.gistToken,
+                            outcome.gistId
+                        )
+                        updated = settingsRepository.updateLastSyncAt(outcome.syncedAt)
+                        _uiState.update { it.copy(settings = updated) }
+                        val acct = currentSettings.signedInEmail.ifBlank { "account" }
+                        _events.emit(
+                            KomaUiEvent.ShowSnackbar(
+                                "Synced $acct with shared Gist (${outcome.gistId.take(8)}…)"
+                            )
+                        )
+                    },
+                    onFailure = { err ->
+                        _events.emit(KomaUiEvent.ShowSnackbar(err.message ?: "Cloud sync failed"))
+                    }
+                )
+            } else {
+                val now = System.currentTimeMillis()
+                val updated = settingsRepository.updateLastSyncAt(now)
+                _uiState.update { it.copy(settings = updated, isSyncing = false) }
+                _events.emit(
+                    KomaUiEvent.ShowSnackbar(
+                        "Synced ${chapters.size} chapter(s) locally — add your shared KomaVault Gist below for cloud sync"
+                    )
+                )
+            }
+        }
+    }
+
+    fun saveGistConfig(token: String, gistId: String) {
+        val updated = settingsRepository.saveGistConfig(token, gistId)
+        _uiState.update { it.copy(settings = updated) }
+        viewModelScope.launch {
+            _events.emit(KomaUiEvent.ShowSnackbar("Shared Gist sync settings saved"))
+        }
+    }
+
+    fun pushGistBackup(token: String, gistId: String) {
+        if (_uiState.value.isSyncing) return
+        val saved = settingsRepository.saveGistConfig(token, gistId)
+        _uiState.update { it.copy(settings = saved, isSyncing = true) }
+        viewModelScope.launch {
+            val result = sharedGistSync.pushToSharedGist(
+                token = saved.gistToken,
+                existingGistId = saved.gistId,
+                settings = saved,
+                chapters = _uiState.value.chapters
+            )
+            _uiState.update { it.copy(isSyncing = false) }
+            result.fold(
+                onSuccess = { outcome ->
+                    var updated = settingsRepository.saveGistConfig(saved.gistToken, outcome.gistId)
+                    updated = settingsRepository.updateLastSyncAt(outcome.syncedAt)
+                    _uiState.update { it.copy(settings = updated) }
+                    _events.emit(
+                        KomaUiEvent.ShowSnackbar(
+                            "${outcome.message} (${outcome.gistId.take(8)}… • ${outcome.chaptersSynced} chapters)"
+                        )
+                    )
+                },
+                onFailure = { err ->
+                    _events.emit(KomaUiEvent.ShowSnackbar(err.message ?: "Gist push failed"))
+                }
+            )
+        }
+    }
+
+    fun pullGistBackup(token: String, gistId: String) {
+        if (_uiState.value.isSyncing) return
+        val saved = settingsRepository.saveGistConfig(token, gistId)
+        _uiState.update { it.copy(settings = saved, isSyncing = true) }
+        viewModelScope.launch {
+            val result = sharedGistSync.pullFromSharedGist(
+                token = saved.gistToken,
+                gistId = saved.gistId
+            )
+            _uiState.update { it.copy(isSyncing = false) }
+            result.fold(
+                onSuccess = { pulled ->
+                    val updated = settingsRepository.applyPulledSyncPreferences(
+                        modelPresetId = pulled.modelPresetId,
+                        customModelId = pulled.customModelId,
+                        translateSfx = pulled.translateSfx,
+                        autoRetryRateLimit = pulled.autoRetryRateLimit,
+                        syncedAt = pulled.syncedAt
+                    )
+                    _uiState.update { it.copy(settings = updated) }
+                    val summary = buildString {
+                        append("Pulled shared sync: ")
+                        append("${pulled.komaTlChaptersInCloud} KomaTL chapter(s)")
+                        if (pulled.komaVaultComicsInCloud > 0 || pulled.komaVaultSitesInCloud > 0) {
+                            append(" • ${pulled.komaVaultComicsInCloud} KomaVault comic(s)")
+                        }
+                    }
+                    _events.emit(KomaUiEvent.ShowSnackbar(summary))
+                },
+                onFailure = { err ->
+                    _events.emit(KomaUiEvent.ShowSnackbar(err.message ?: "Gist restore failed"))
+                }
+            )
+        }
     }
 }
