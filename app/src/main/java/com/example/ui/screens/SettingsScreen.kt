@@ -452,8 +452,11 @@ fun SettingsScreen(
                                 scope.launch {
                                     when (val res = translator.fetchAvailableModels(firstKey)) {
                                         is ModelDiscoveryResult.Success -> {
-                                            discoveredModels = res.models
-                                            modelDiscoveryNote = "Found ${res.models.size} live models enabled on your API key. Open dropdown to choose."
+                                            val freeTierModels = res.models.filterNot {
+                                                ModelPreset.isPaidOrDeprecatedModel(it.id)
+                                            }
+                                            discoveredModels = freeTierModels
+                                            modelDiscoveryNote = "Found ${freeTierModels.size} live models enabled on your API key. Open dropdown to choose."
                                             modelDiscoveryIsError = false
                                             modelMenuExpanded = true
                                         }

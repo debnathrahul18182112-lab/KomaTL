@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.text.Layout
@@ -23,24 +24,34 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Strict 2-PASS HD Manga Bubble Cleaner & English Typesetter (v1.5.0):
+ * 2-PASS HD Manga Bubble Cleaner & English Typesetter (v1.9.0):
  * - HD Canvas Upscaling: Smoothly upscales pages with width < 1600px up to >= 1600px (max side 3200px)
  *   before any erasing or typesetting, and saves at JPEG quality 96 with subpixel anti-aliased text.
- * - PASS 1 (Complete Solid Wipe-Out for ALL Dialogue/Narration Bubbles FIRST):
- *   Takes each bubble's full OCR-unioned eraseRect (+4% L/T/B, +10% right for vertical furigana),
- *   probes outward safely inside pure neutral bubble white/dark (stopping at outlines, skin, hair,
- *   and colored artwork), and paints a 100% solid opaque fill (alpha = 255, NO per-pixel color
- *   filtering) across the entire eraseRect — or a solid #F8F8FA rounded pill card with 2px #222222
- *   border for floating narration over detailed artwork.
- * - PASS 2 (Draw Large, Crisp HD English Text On Top AFTER Pass 1 Finishes):
- *   Renders bold, crisp, large HD English lettering centered cleanly inside every wiped bubble
- *   using the full safe horizontal bubble width, followed by bold outlined SFX overlays.
+ * - PASS 1 (Pixel-Exact Whole-Bubble Interior Masking for ALL Dialogue/Narration Bubbles FIRST):
+ *   1) Samples the dominant bubble interior color inside `box_2d` (average of brightest 35% pixels for
+ *      white/tinted bubbles like lavender #EAE6F3, cream, pale blue, or grey; darkest 35% for dark bubbles).
+ *   2) Builds a fast downscaled working grid (max side 500px) with Euclidean RGB distance <= 38 from the
+ *      sampled interior color while excluding warm skin tones and strongly saturated character artwork.
+ *   3) Runs BFS flood-fill from interior seeds inside `box_2d` clamped strictly to a 2.4x window and
+ *      max 18% of page area, then applies 1-pass morphological closing (dilate radius 3, erode radius 2)
+ *      plus interior hole filling to bridge all Japanese kanji, kana, colored ink, and furigana strokes
+ *      into ONE solid bubble interior mask without crossing the outer black bubble border.
+ *   4) If valid (>= 60% coverage of `box_2d` and no margin blowout), paints the exact whole-bubble mask
+ *      onto the HD canvas in the sampled interior color with a subtle ~2px feather and computes the full
+ *      usable interior rect so English text uses the full bubble width.
+ *   5) For floating narration over detailed/dark artwork (invalid mask, < 60% coverage, margin cap hit,
+ *      or `shape == "none"`), paints a crisp solid opaque rounded pill (#F8F8FA with 2px #1A1A1A border)
+ *      covering 100% of the padded `eraseRect` + overlapping OCR boxes.
+ * - PASS 2 (Crisp HD English Typesetting):
+ *   Draws bold, centered HD English text across the full usable width of every wiped bubble interior,
+ *   followed by bold outlined `isSfx == true` sound effects last.
  */
 class MangaBubbleRenderer(private val context: Context) {
 
     companion object {
         private const val MIN_HD_WIDTH = 1600
         private const val MAX_RENDER_DIM = 3200
+        private const val WORKING_GRID_MAX_DIM = 500
         private const val OUTPUT_JPEG_QUALITY = 96
         private const val TEXT_PAINT_FLAGS =
             Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.LINEAR_TEXT_FLAG
@@ -50,9 +61,13 @@ class MangaBubbleRenderer(private val context: Context) {
         private const val PAD_MIN_STANDARD_PX = 8f
         private const val PAD_MIN_RIGHT_PX = 16f
 
-        private const val DARK_BUBBLE_AVG_LUM_THRESHOLD = 95.0
-        private const val BORDER_UNIFORM_THRESHOLD = 0.52f
-        private const val BORDER_MAX_LUM_VARIANCE = 1150.0
+        private const val MAX_RGB_DIST = 38
+        private const val MAX_RGB_DIST_SQ = MAX_RGB_DIST * MAX_RGB_DIST
+        private const val MAX_MASK_PAGE_AREA_RATIO = 0.18f
+        private const val MIN_BOX_COVERAGE_RATIO = 0.60f
+        private const val DARK_BUBBLE_LUM_THRESHOLD = 45.0
+        private const val DILATE_RADIUS = 3
+        private const val ERODE_RADIUS = 2
     }
 
     private val mangaTypeface: Typeface by lazy {
@@ -74,11 +89,34 @@ class MangaBubbleRenderer(private val context: Context) {
         }
     }
 
-    private data class BubbleClassification(
-        val isDarkBubble: Boolean,
-        val isFloatingOverArtwork: Boolean,
+    private class WorkingPageGrid(
+        val width: Int,
+        val height: Int,
+        val pixels: IntArray,
+        val scaleX: Float,
+        val scaleY: Float,
+        val invScaleX: Float,
+        val invScaleY: Float
+    )
+
+    private data class SampledBubbleColor(
         val fillColor: Int,
+        val r: Int,
+        val g: Int,
+        val b: Int,
+        val isDarkBubble: Boolean,
+        val saturation: Int,
+        val isWarmTinted: Boolean,
         val textColor: Int
+    )
+
+    private data class WholeBubbleMaskResult(
+        val mask: BooleanArray,
+        val winL: Int,
+        val winT: Int,
+        val winW: Int,
+        val winH: Int,
+        val usableInteriorHd: RectF
     )
 
     private data class PreparedDialogueDraw(
@@ -102,21 +140,31 @@ class MangaBubbleRenderer(private val context: Context) {
                 val dialogueBubbles = bubbles.filterNot { it.isSfx }
                 val sfxBubbles = bubbles.filter { it.isSfx }
 
+                // Snapshot a single fast working grid (max side 500px) BEFORE erasing any bubble
+                // so color sampling & flood-filling for every bubble read pristine page pixels.
+                val workingGrid = if (dialogueBubbles.isNotEmpty()) {
+                    buildWorkingGrid(mutableBitmap)
+                } else {
+                    null
+                }
+
                 // =========================================================================
-                // PASS 1: COMPLETE SOLID-WHITE / SOLID-DARK JAPANESE WIPE-OUT (ALL BUBBLES)
+                // PASS 1: WHOLE-BUBBLE INTERIOR MASKING & WIPE-OUT FOR ALL DIALOGUE BUBBLES
                 // Runs completely BEFORE any English text is drawn on the canvas.
                 // =========================================================================
                 val preparedForPass2 = ArrayList<PreparedDialogueDraw>(dialogueBubbles.size)
-                for (bubble in dialogueBubbles) {
-                    val prepared = executePass1WipeOut(
-                        canvas = canvas,
-                        bitmap = mutableBitmap,
-                        bubble = bubble,
-                        imgW = imgW,
-                        imgH = imgH
-                    )
-                    if (prepared != null) {
-                        preparedForPass2.add(prepared)
+                if (workingGrid != null) {
+                    for (bubble in dialogueBubbles) {
+                        val prepared = executePass1WholeBubbleWipe(
+                            canvas = canvas,
+                            grid = workingGrid,
+                            bubble = bubble,
+                            imgW = imgW,
+                            imgH = imgH
+                        )
+                        if (prepared != null) {
+                            preparedForPass2.add(prepared)
+                        }
                     }
                 }
 
@@ -127,8 +175,7 @@ class MangaBubbleRenderer(private val context: Context) {
                     executePass2DrawEnglish(
                         canvas = canvas,
                         item = item,
-                        imgW = imgW,
-                        imgH = imgH
+                        imgW = imgW
                     )
                 }
 
@@ -183,7 +230,6 @@ class MangaBubbleRenderer(private val context: Context) {
 
         val sized = when {
             curW < MIN_HD_WIDTH -> {
-                // Smoothly upscale so width >= 1600px while respecting MAX_RENDER_DIM = 3200px cap
                 val desiredScale = MIN_HD_WIDTH.toFloat() / curW.toFloat()
                 val maxAllowedScale = MAX_RENDER_DIM.toFloat() / maxSide.toFloat()
                 val scale = min(desiredScale, maxAllowedScale)
@@ -219,22 +265,57 @@ class MangaBubbleRenderer(private val context: Context) {
         }
     }
 
+    private fun buildWorkingGrid(hdBitmap: Bitmap): WorkingPageGrid {
+        val hdW = hdBitmap.width.coerceAtLeast(1)
+        val hdH = hdBitmap.height.coerceAtLeast(1)
+        val maxSide = max(hdW, hdH)
+        val scale = if (maxSide > WORKING_GRID_MAX_DIM) {
+            WORKING_GRID_MAX_DIM.toFloat() / maxSide.toFloat()
+        } else {
+            1f
+        }
+        val gridW = (hdW * scale).roundToInt().coerceAtLeast(1)
+        val gridH = (hdH * scale).roundToInt().coerceAtLeast(1)
+
+        val workBitmap = if (gridW == hdW && gridH == hdH) {
+            hdBitmap
+        } else {
+            Bitmap.createScaledBitmap(hdBitmap, gridW, gridH, true)
+        }
+
+        val pixels = IntArray(gridW * gridH)
+        workBitmap.getPixels(pixels, 0, gridW, 0, 0, gridW, gridH)
+        if (workBitmap !== hdBitmap) {
+            workBitmap.recycle()
+        }
+
+        return WorkingPageGrid(
+            width = gridW,
+            height = gridH,
+            pixels = pixels,
+            scaleX = gridW.toFloat() / hdW.toFloat(),
+            scaleY = gridH.toFloat() / hdH.toFloat(),
+            invScaleX = hdW.toFloat() / gridW.toFloat(),
+            invScaleY = hdH.toFloat() / gridH.toFloat()
+        )
+    }
+
     /**
-     * PASS 1: Completely wipes out 100% of Japanese kanji, kana, colored ink, and furigana for one
-     * bubble using a 100% solid opaque fill (alpha = 255, NO per-pixel color filtering) and returns
-     * the clean full-width text rectangle ready for PASS 2.
+     * PASS 1: Erases 100% of Japanese text inside a dialogue/narration bubble via whole-bubble
+     * interior masking (or draws a crisp solid rounded pill for floating narration over artwork).
      */
-    private fun executePass1WipeOut(
+    private fun executePass1WholeBubbleWipe(
         canvas: Canvas,
-        bitmap: Bitmap,
+        grid: WorkingPageGrid,
         bubble: TranslatedBubble,
         imgW: Float,
         imgH: Float
     ): PreparedDialogueDraw? {
+        val boxRect = bubbleToRectF(bubble, imgW, imgH)
         val eraseBase = bubbleToEraseRectF(bubble, imgW, imgH)
         if (eraseBase.width() < 12f || eraseBase.height() < 12f) return null
 
-        // Generous safety padding: +4% left/top/bottom, +10% right side for vertical furigana
+        // Safety padding: +4% L/T/B, +10% right side for vertical furigana columns
         val padL = max(PAD_MIN_STANDARD_PX, eraseBase.width() * PAD_RATIO_STANDARD)
         val padT = max(PAD_MIN_STANDARD_PX, eraseBase.height() * PAD_RATIO_STANDARD)
         val padB = max(PAD_MIN_STANDARD_PX, eraseBase.height() * PAD_RATIO_STANDARD)
@@ -248,155 +329,772 @@ class MangaBubbleRenderer(private val context: Context) {
         )
         if (paddedEraseRect.width() < 16f || paddedEraseRect.height() < 16f) return null
 
-        val classification = classifyBubble(
-            bitmap = bitmap,
-            baseRect = eraseBase,
-            shape = bubble.shape
-        )
         val displayText = formatMangaDialogueText(bubble.text)
 
-        // Floating text over detailed artwork (no uniform white/black bubble):
-        // Draw solid opaque #F8F8FA rounded pill box with subtle 2px #222222 border covering 100% of eraseRect
-        if (classification.isFloatingOverArtwork) {
-            val cardRadius = (min(paddedEraseRect.width(), paddedEraseRect.height()) * 0.16f)
-                .coerceIn(10f, 24f)
-
-            val shadowOffset = 3f
-            val shadowRect = RectF(
-                paddedEraseRect.left + shadowOffset,
-                paddedEraseRect.top + shadowOffset,
-                (paddedEraseRect.right + shadowOffset).coerceAtMost(imgW),
-                (paddedEraseRect.bottom + shadowOffset).coerceAtMost(imgH)
-            )
-            val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.FILL
-                color = Color.argb(58, 17, 17, 24)
-            }
-            canvas.drawRoundRect(shadowRect, cardRadius, cardRadius, shadowPaint)
-
-            val cardFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.FILL
-                color = Color.parseColor("#F8F8FA")
-                alpha = 255
-            }
-            canvas.drawRoundRect(paddedEraseRect, cardRadius, cardRadius, cardFillPaint)
-
-            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                color = Color.parseColor("#222222")
-                strokeWidth = 2f
-            }
-            val insetStroke = 1f
-            val borderRect = RectF(
-                paddedEraseRect.left + insetStroke,
-                paddedEraseRect.top + insetStroke,
-                paddedEraseRect.right - insetStroke,
-                paddedEraseRect.bottom - insetStroke
-            )
-            canvas.drawRoundRect(borderRect, cardRadius, cardRadius, borderPaint)
-
-            val innerPadX = (paddedEraseRect.width() * 0.06f).coerceIn(6f, 16f)
-            val innerPadY = (paddedEraseRect.height() * 0.06f).coerceIn(5f, 14f)
-            val textRect = RectF(
-                paddedEraseRect.left + innerPadX,
-                paddedEraseRect.top + innerPadY,
-                paddedEraseRect.right - innerPadX,
-                paddedEraseRect.bottom - innerPadY
-            )
-            return PreparedDialogueDraw(
-                displayText = displayText,
-                textRect = textRect,
-                textColor = Color.parseColor("#111111")
-            )
+        // Borderless text floating directly over artwork -> clean opaque pill fallback
+        if (bubble.shape == "none") {
+            return drawFloatingNarrationPill(canvas, paddedEraseRect, displayText, imgW, imgH)
         }
 
-        // Normal light (#FFFFFF) or dark (#141414) speech/narration bubble:
-        // Probe outward left/right (and slightly vertically) inside pure neutral bubble white/dark
-        // to recover the full clean interior width without touching outlines, skin, hair, or art.
-        val probedInterior = probeCleanBubbleInterior(
-            bitmap = bitmap,
-            eraseRect = paddedEraseRect,
-            isDarkBubble = classification.isDarkBubble,
+        val sampled = sampleBubbleInteriorColor(grid, boxRect, eraseBase)
+        val maskResult = computeWholeBubbleMask(
+            grid = grid,
+            boxRect = boxRect,
+            eraseBase = eraseBase,
+            paddedEraseRect = paddedEraseRect,
+            sampled = sampled,
             imgW = imgW,
             imgH = imgH
         )
 
-        val solidPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = classification.fillColor
-            alpha = 255
+        if (maskResult != null) {
+            paintFeatheredBubbleMask(
+                canvas = canvas,
+                grid = grid,
+                maskResult = maskResult,
+                sampled = sampled,
+                imgW = imgW,
+                imgH = imgH
+            )
+            return PreparedDialogueDraw(
+                displayText = displayText,
+                textRect = maskResult.usableInteriorHd,
+                textColor = sampled.textColor
+            )
         }
 
-        // First wipe the full probed clean bubble interior with a smooth solid oval/roundRect
-        if (probedInterior != null) {
-            if (bubble.shape == "rect") {
-                val r = (min(probedInterior.width(), probedInterior.height()) * 0.08f).coerceIn(4f, 14f)
-                canvas.drawRoundRect(probedInterior, r, r, solidPaint)
-            } else {
-                canvas.drawOval(probedInterior, solidPaint)
+        // Fallback when mask is invalid (< 60% coverage or hit margin cap):
+        // Draw crisp solid opaque rounded pill (#F8F8FA with 2px #1A1A1A border)
+        return drawFloatingNarrationPill(canvas, paddedEraseRect, displayText, imgW, imgH)
+    }
+
+    /**
+     * Samples the dominant interior background color inside `box_2d`:
+     * - Dark bubbles (dominant interior luminance < 45): average RGB of the darkest 35% of pixels.
+     * - Light / tinted bubbles (white #FFFFFF, lavender #EAE6F3, cream, pale blue, grey):
+     *   average RGB of the brightest 35% of pixels.
+     */
+    private fun sampleBubbleInteriorColor(
+        grid: WorkingPageGrid,
+        boxRect: RectF,
+        eraseBase: RectF
+    ): SampledBubbleColor {
+        val sampleRect = if (boxRect.width() >= 10f && boxRect.height() >= 10f) boxRect else eraseBase
+        val gL = (sampleRect.left * grid.scaleX).toInt().coerceIn(0, grid.width - 1)
+        val gT = (sampleRect.top * grid.scaleY).toInt().coerceIn(0, grid.height - 1)
+        val gR = (sampleRect.right * grid.scaleX).roundToInt().coerceIn(gL, grid.width - 1)
+        val gB = (sampleRect.bottom * grid.scaleY).roundToInt().coerceIn(gT, grid.height - 1)
+
+        val count = (gR - gL + 1) * (gB - gT + 1)
+        // Pack (lumByte << 24) | (rgb & 0x00FFFFFF) into IntArray so sorting by luminance is allocation-free
+        val packed = IntArray(count)
+        var idx = 0
+        var darkPixelCount = 0
+
+        for (y in gT..gB) {
+            val rowOffset = y * grid.width
+            for (x in gL..gR) {
+                val c = grid.pixels[rowOffset + x]
+                val r = Color.red(c)
+                val g = Color.green(c)
+                val b = Color.blue(c)
+                val lum = (0.299 * r + 0.587 * g + 0.114 * b).roundToInt().coerceIn(0, 255)
+                if (lum < 52) darkPixelCount++
+                // Signed-safe sort key: lum in 0..255 placed in high bits of unsigned-like order via (lum shl 24)
+                // Use Long or store lum in bits 24..30 (0..127) -> even cleaner: lum/2 or LongArray!
+                packed[idx++] = ((lum shr 1) shl 24) or (c and 0x00FFFFFF)
             }
         }
 
-        // ALWAYS paint a 100% solid opaque rounded rect across the ENTIRE paddedEraseRect
-        // (alpha = 255, NO per-pixel color filtering) so EVERY black, pink, red, and blue
-        // Japanese character and furigana column is 100% wiped out!
-        val eraseCornerRadius = if (bubble.shape == "rect") {
-            (min(paddedEraseRect.width(), paddedEraseRect.height()) * 0.08f).coerceIn(4f, 12f)
-        } else {
-            (min(paddedEraseRect.width(), paddedEraseRect.height()) * 0.22f).coerceIn(10f, 28f)
-        }
-        canvas.drawRoundRect(paddedEraseRect, eraseCornerRadius, eraseCornerRadius, solidPaint)
-
-        // Build full-width safe text area combining the wiped eraseRect + probed bubble width
-        val safeTextLeft: Float
-        val safeTextRight: Float
-        val safeTextTop: Float
-        val safeTextBottom: Float
-
-        if (probedInterior != null) {
-            // Use the wider safe horizontal span of the bubble so English wraps cleanly with large text
-            val insetProbedX = (probedInterior.width() * 0.07f).coerceIn(6f, 20f)
-            val insetProbedY = (probedInterior.height() * 0.07f).coerceIn(6f, 18f)
-            val pLeft = probedInterior.left + insetProbedX
-            val pRight = probedInterior.right - insetProbedX
-            val pTop = probedInterior.top + insetProbedY
-            val pBottom = probedInterior.bottom - insetProbedY
-
-            safeTextLeft = min(paddedEraseRect.left + 4f, pLeft)
-            safeTextRight = max(paddedEraseRect.right - 4f, pRight)
-            safeTextTop = min(paddedEraseRect.top + 4f, pTop)
-            safeTextBottom = max(paddedEraseRect.bottom - 4f, pBottom)
-        } else {
-            val insetX = (paddedEraseRect.width() * 0.04f).coerceIn(4f, 12f)
-            val insetY = (paddedEraseRect.height() * 0.04f).coerceIn(4f, 12f)
-            safeTextLeft = paddedEraseRect.left + insetX
-            safeTextRight = paddedEraseRect.right - insetX
-            safeTextTop = paddedEraseRect.top + insetY
-            safeTextBottom = paddedEraseRect.bottom - insetY
+        if (idx == 0) {
+            return SampledBubbleColor(
+                fillColor = Color.WHITE,
+                r = 255,
+                g = 255,
+                b = 255,
+                isDarkBubble = false,
+                saturation = 0,
+                isWarmTinted = false,
+                textColor = Color.parseColor("#111111")
+            )
         }
 
-        val textRect = RectF(
-            safeTextLeft.coerceIn(0f, imgW),
-            safeTextTop.coerceIn(0f, imgH),
-            safeTextRight.coerceIn(safeTextLeft + 16f, imgW),
-            safeTextBottom.coerceIn(safeTextTop + 16f, imgH)
-        )
+        packed.sort(0, idx)
+        val sliceCount = max(1, (idx * 0.35f).roundToInt())
 
-        return PreparedDialogueDraw(
-            displayText = displayText,
-            textRect = textRect,
-            textColor = classification.textColor
+        // Average darkest 35% to detect genuine dark speech/thought bubbles
+        var darkLumSum = 0.0
+        var darkR = 0L
+        var darkG = 0L
+        var darkB = 0L
+        for (i in 0 until sliceCount) {
+            val rgb = packed[i]
+            val r = (rgb shr 16) and 0xFF
+            val g = (rgb shr 8) and 0xFF
+            val b = rgb and 0xFF
+            darkR += r
+            darkG += g
+            darkB += b
+            darkLumSum += 0.299 * r + 0.587 * g + 0.114 * b
+        }
+        val avgDarkLum = darkLumSum / sliceCount
+        val darkRatio = darkPixelCount.toFloat() / idx.toFloat()
+        val isDarkBubble = avgDarkLum < DARK_BUBBLE_LUM_THRESHOLD && darkRatio >= 0.52f
+
+        val finalR: Int
+        val finalG: Int
+        val finalB: Int
+        if (isDarkBubble) {
+            finalR = (darkR / sliceCount).toInt().coerceIn(0, 255)
+            finalG = (darkG / sliceCount).toInt().coerceIn(0, 255)
+            finalB = (darkB / sliceCount).toInt().coerceIn(0, 255)
+        } else {
+            var brightR = 0L
+            var brightG = 0L
+            var brightB = 0L
+            val start = (idx - sliceCount).coerceAtLeast(0)
+            for (i in start until idx) {
+                val rgb = packed[i]
+                brightR += (rgb shr 16) and 0xFF
+                brightG += (rgb shr 8) and 0xFF
+                brightB += rgb and 0xFF
+            }
+            val actualCount = (idx - start).coerceAtLeast(1)
+            finalR = (brightR / actualCount).toInt().coerceIn(0, 255)
+            finalG = (brightG / actualCount).toInt().coerceIn(0, 255)
+            finalB = (brightB / actualCount).toInt().coerceIn(0, 255)
+        }
+
+        val sat = maxOf(finalR, finalG, finalB) - minOf(finalR, finalG, finalB)
+        val lum = 0.299 * finalR + 0.587 * finalG + 0.114 * finalB
+        val isWarmTinted = finalR > finalG + 10 && finalG > finalB + 4
+        val textColor = if (isDarkBubble || lum < 120.0) Color.WHITE else Color.parseColor("#111111")
+
+        return SampledBubbleColor(
+            fillColor = Color.rgb(finalR, finalG, finalB),
+            r = finalR,
+            g = finalG,
+            b = finalB,
+            isDarkBubble = isDarkBubble,
+            saturation = sat,
+            isWarmTinted = isWarmTinted,
+            textColor = textColor
         )
     }
 
     /**
-     * PASS 2: Draws crisp, large HD English text centered cleanly inside the already-wiped bubble.
+     * Computes the pixel-exact whole-bubble interior mask on the downscaled working grid:
+     * 1) Clamps strictly to a 2.4x `box_2d` window and max 18% of total page area.
+     * 2) Marks `isBubbleBg` within Euclidean RGB distance <= 38 from sampled interior color,
+     *    rejecting warm skin tones and strongly saturated character artwork.
+     * 3) Runs BFS flood-fill from interior seeds inside `box_2d` (stopping cleanly at bubble borders).
+     * 4) Bridges all Japanese kanji, kana, colored text, and furigana strokes inside the bubble via
+     *    1-pass morphological closing (dilate radius 3, erode radius 2) + interior hole filling,
+     *    while keeping outer dark bubble outlines untouched.
+     * 5) Validates >= 60% coverage of `box_2d` and extracts the full usable interior rect for PASS 2.
+     */
+    private fun computeWholeBubbleMask(
+        grid: WorkingPageGrid,
+        boxRect: RectF,
+        eraseBase: RectF,
+        paddedEraseRect: RectF,
+        sampled: SampledBubbleColor,
+        imgW: Float,
+        imgH: Float
+    ): WholeBubbleMaskResult? {
+        val gW = grid.width
+        val gH = grid.height
+
+        val boxL = (boxRect.left * grid.scaleX).toInt().coerceIn(0, gW - 1)
+        val boxT = (boxRect.top * grid.scaleY).toInt().coerceIn(0, gH - 1)
+        val boxR = (boxRect.right * grid.scaleX).roundToInt().coerceIn(boxL, gW - 1)
+        val boxB = (boxRect.bottom * grid.scaleY).roundToInt().coerceIn(boxT, gH - 1)
+
+        val eraseL = (eraseBase.left * grid.scaleX).toInt().coerceIn(0, gW - 1)
+        val eraseT = (eraseBase.top * grid.scaleY).toInt().coerceIn(0, gH - 1)
+        val eraseR = (eraseBase.right * grid.scaleX).roundToInt().coerceIn(eraseL, gW - 1)
+        val eraseB = (eraseBase.bottom * grid.scaleY).roundToInt().coerceIn(eraseT, gH - 1)
+
+        val padEraseL = (paddedEraseRect.left * grid.scaleX).toInt().coerceIn(0, gW - 1)
+        val padEraseT = (paddedEraseRect.top * grid.scaleY).toInt().coerceIn(0, gH - 1)
+        val padEraseR = (paddedEraseRect.right * grid.scaleX).roundToInt().coerceIn(padEraseL, gW - 1)
+        val padEraseB = (paddedEraseRect.bottom * grid.scaleY).roundToInt().coerceIn(padEraseT, gH - 1)
+
+        // Clamp strictly to a 2.4x box_2d bounding window (0.70x expansion on each side)
+        val boxGridW = (boxR - boxL + 1).coerceAtLeast(4)
+        val boxGridH = (boxB - boxT + 1).coerceAtLeast(4)
+        val expX = (boxGridW * 0.70f).roundToInt().coerceAtLeast(10)
+        val expY = (boxGridH * 0.70f).roundToInt().coerceAtLeast(10)
+
+        val winL = min(boxL - expX, padEraseL - 4).coerceIn(0, gW - 1)
+        val winT = min(boxT - expY, padEraseT - 4).coerceIn(0, gH - 1)
+        val winR = max(boxR + expX, padEraseR + 4).coerceIn(winL, gW - 1)
+        val winB = max(boxB + expY, padEraseB + 4).coerceIn(winT, gH - 1)
+
+        val winW = winR - winL + 1
+        val winH = winB - winT + 1
+        val totalWinPixels = winW * winH
+        if (totalWinPixels <= 0) return null
+
+        // Build isBubbleBg[lx, ly] using Euclidean RGB distance <= 38 with skin/art protection
+        val isBubbleBg = BooleanArray(totalWinPixels)
+        val sr = sampled.r
+        val sg = sampled.g
+        val sb = sampled.b
+        val allowNeutralSkinGuard = !sampled.isDarkBubble && !sampled.isWarmTinted
+        val maxAllowedSat = if (sampled.saturation <= 24) 42 else sampled.saturation + 26
+
+        for (ly in 0 until winH) {
+            val gy = winT + ly
+            val gRow = gy * gW
+            val lRow = ly * winW
+            for (lx in 0 until winW) {
+                val c = grid.pixels[gRow + winL + lx]
+                val r = Color.red(c)
+                val g = Color.green(c)
+                val b = Color.blue(c)
+
+                val dr = r - sr
+                val dg = g - sg
+                val db = b - sb
+                if (dr * dr + dg * dg + db * db > MAX_RGB_DIST_SQ) continue
+
+                val pixSat = maxOf(r, g, b) - minOf(r, g, b)
+                if (pixSat > maxAllowedSat) continue
+
+                // Reject pale warm skin tones when sampling white/grey/lavender/blue bubbles
+                if (allowNeutralSkinGuard && r > g + 14 && g > b + 6 && (r - b) > 22) continue
+
+                isBubbleBg[lRow + lx] = true
+            }
+        }
+
+        // BFS flood-fill from interior isBubbleBg seeds inside box_2d / eraseBase.
+        // Because BFS operates on raw isBubbleBg BEFORE morphological closing, it flows freely
+        // around every Japanese character inside the bubble and stops dead at thin 1-2px black
+        // bubble outlines without ever crossing into outer margins or character artwork!
+        val maxAllowedMaskPixels = max(120, (gW * gH * MAX_MASK_PAGE_AREA_RATIO).roundToInt())
+        val floodMask = BooleanArray(totalWinPixels)
+        val queue = IntArray(totalWinPixels)
+        var qHead = 0
+        var qTail = 0
+
+        val seedL = (min(boxL, eraseL) - winL).coerceIn(0, winW - 1)
+        val seedT = (min(boxT, eraseT) - winT).coerceIn(0, winH - 1)
+        val seedR = (max(boxR, eraseR) - winL).coerceIn(seedL, winW - 1)
+        val seedB = (max(boxB, eraseB) - winT).coerceIn(seedT, winH - 1)
+
+        // Avoid seeding directly on the outermost 1px edge if seed box is big enough
+        val insetSeedX = if (seedR - seedL >= 6) 1 else 0
+        val insetSeedY = if (seedB - seedT >= 6) 1 else 0
+        for (ly in (seedT + insetSeedY)..(seedB - insetSeedY)) {
+            val lRow = ly * winW
+            for (lx in (seedL + insetSeedX)..(seedR - insetSeedX)) {
+                val idx = lRow + lx
+                if (isBubbleBg[idx] && !floodMask[idx]) {
+                    floodMask[idx] = true
+                    queue[qTail++] = idx
+                }
+            }
+        }
+
+        if (qTail == 0) return null
+
+        var visitedCount = qTail
+        var hitMarginCap = false
+
+        while (qHead < qTail) {
+            val cur = queue[qHead++]
+            val cx = cur % winW
+            val cy = cur / winW
+
+            if (cx > 0) {
+                val n = cur - 1
+                if (isBubbleBg[n] && !floodMask[n]) {
+                    floodMask[n] = true
+                    queue[qTail++] = n
+                    visitedCount++
+                }
+            }
+            if (cx + 1 < winW) {
+                val n = cur + 1
+                if (isBubbleBg[n] && !floodMask[n]) {
+                    floodMask[n] = true
+                    queue[qTail++] = n
+                    visitedCount++
+                }
+            }
+            if (cy > 0) {
+                val n = cur - winW
+                if (isBubbleBg[n] && !floodMask[n]) {
+                    floodMask[n] = true
+                    queue[qTail++] = n
+                    visitedCount++
+                }
+            }
+            if (cy + 1 < winH) {
+                val n = cur + winW
+                if (isBubbleBg[n] && !floodMask[n]) {
+                    floodMask[n] = true
+                    queue[qTail++] = n
+                    visitedCount++
+                }
+            }
+
+            if (visitedCount > maxAllowedMaskPixels) {
+                hitMarginCap = true
+                break
+            }
+        }
+
+        if (hitMarginCap) return null
+
+        // 1-pass morphological closing (dilate radius 3, erode radius 2) on the flood-filled
+        // interior mask bridges ALL Japanese kanji, kana, colored ink, and furigana strokes
+        // inside the bubble into ONE solid connected region without crossing outside borders.
+        val dilated = morphDilateDisk(floodMask, winW, winH, DILATE_RADIUS)
+        val closed = morphErodeDisk(dilated, winW, winH, ERODE_RADIUS)
+
+        // Fill any remaining interior glyph holes (e.g., hollow centers of thick kanji like 口/日)
+        fillInteriorHoles(closed, winW, winH)
+
+        // Preserve dark outer bubble outline pixels outside the erase area so the +1px net dilation
+        // never chews into the crisp black bubble border line
+        val localPadL = (padEraseL - winL).coerceIn(0, winW - 1)
+        val localPadT = (padEraseT - winT).coerceIn(0, winH - 1)
+        val localPadR = (padEraseR - winL).coerceIn(localPadL, winW - 1)
+        val localPadB = (padEraseB - winT).coerceIn(localPadT, winH - 1)
+
+        if (!sampled.isDarkBubble) {
+            for (ly in 0 until winH) {
+                val gRow = (winT + ly) * gW
+                val lRow = ly * winW
+                val inEraseY = ly in localPadT..localPadB
+                for (lx in 0 until winW) {
+                    val idx = lRow + lx
+                    if (!closed[idx] || floodMask[idx]) continue
+                    if (inEraseY && lx in localPadL..localPadR) continue
+                    // Outside the text erase area and added only by +1px dilation: keep dark bubble borders intact
+                    val c = grid.pixels[gRow + winL + lx]
+                    val lum = 0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)
+                    if (lum < 115.0) {
+                        closed[idx] = false
+                    }
+                }
+            }
+        }
+
+        // Validate mask coverage inside box_2d (>= 60%) and total mask area (<= 18% of page)
+        val localBoxL = (boxL - winL).coerceIn(0, winW - 1)
+        val localBoxT = (boxT - winT).coerceIn(0, winH - 1)
+        val localBoxR = (boxR - winL).coerceIn(localBoxL, winW - 1)
+        val localBoxB = (boxB - winT).coerceIn(localBoxT, winH - 1)
+
+        var boxTotal = 0
+        var boxCovered = 0
+        for (ly in localBoxT..localBoxB) {
+            val lRow = ly * winW
+            for (lx in localBoxL..localBoxR) {
+                boxTotal++
+                if (closed[lRow + lx]) boxCovered++
+            }
+        }
+
+        var totalClosedPixels = 0
+        for (i in 0 until totalWinPixels) {
+            if (closed[i]) totalClosedPixels++
+        }
+
+        val boxCoverage = if (boxTotal > 0) boxCovered.toFloat() / boxTotal.toFloat() else 0f
+        if (boxCoverage < MIN_BOX_COVERAGE_RATIO || totalClosedPixels > maxAllowedMaskPixels) {
+            return null
+        }
+
+        // Compute the full usable interior text bounding rect from the wiped bubble mask
+        val usableInteriorHd = computeUsableInteriorRectHd(
+            mask = closed,
+            winL = winL,
+            winT = winT,
+            winW = winW,
+            winH = winH,
+            grid = grid,
+            fallbackRect = boxRect,
+            imgW = imgW,
+            imgH = imgH
+        )
+
+        return WholeBubbleMaskResult(
+            mask = closed,
+            winL = winL,
+            winT = winT,
+            winW = winW,
+            winH = winH,
+            usableInteriorHd = usableInteriorHd
+        )
+    }
+
+    private fun morphDilateDisk(src: BooleanArray, w: Int, h: Int, radius: Int): BooleanArray {
+        val dst = BooleanArray(w * h)
+        val rSq = radius * radius
+        for (y in 0 until h) {
+            val rowOff = y * w
+            for (x in 0 until w) {
+                if (!src[rowOff + x]) continue
+                val yMin = (y - radius).coerceAtLeast(0)
+                val yMax = (y + radius).coerceAtMost(h - 1)
+                val xMin = (x - radius).coerceAtLeast(0)
+                val xMax = (x + radius).coerceAtMost(w - 1)
+                for (ny in yMin..yMax) {
+                    val dy = ny - y
+                    val dySq = dy * dy
+                    val nRow = ny * w
+                    for (nx in xMin..xMax) {
+                        val dx = nx - x
+                        if (dx * dx + dySq <= rSq) {
+                            dst[nRow + nx] = true
+                        }
+                    }
+                }
+            }
+        }
+        return dst
+    }
+
+    private fun morphErodeDisk(src: BooleanArray, w: Int, h: Int, radius: Int): BooleanArray {
+        val dst = BooleanArray(w * h)
+        val rSq = radius * radius
+        for (y in 0 until h) {
+            val rowOff = y * w
+            for (x in 0 until w) {
+                if (!src[rowOff + x]) continue
+                var allTrue = true
+                val yMin = (y - radius).coerceAtLeast(0)
+                val yMax = (y + radius).coerceAtMost(h - 1)
+                val xMin = (x - radius).coerceAtLeast(0)
+                val xMax = (x + radius).coerceAtMost(w - 1)
+                outer@ for (ny in yMin..yMax) {
+                    val dy = ny - y
+                    val dySq = dy * dy
+                    val nRow = ny * w
+                    for (nx in xMin..xMax) {
+                        val dx = nx - x
+                        if (dx * dx + dySq <= rSq && !src[nRow + nx]) {
+                            allTrue = false
+                            break@outer
+                        }
+                    }
+                }
+                if (allTrue) {
+                    dst[rowOff + x] = true
+                }
+            }
+        }
+        return dst
+    }
+
+    /**
+     * Fills any enclosed `false` islands completely surrounded by `true` pixels in [mask]
+     * so thick kanji counters or enclosed punctuation are 100% wiped solid.
+     */
+    private fun fillInteriorHoles(mask: BooleanArray, w: Int, h: Int) {
+        val total = w * h
+        val exterior = BooleanArray(total)
+        val queue = IntArray(total)
+        var qHead = 0
+        var qTail = 0
+
+        fun tryEnqueue(x: Int, y: Int) {
+            val idx = y * w + x
+            if (!mask[idx] && !exterior[idx]) {
+                exterior[idx] = true
+                queue[qTail++] = idx
+            }
+        }
+
+        for (x in 0 until w) {
+            tryEnqueue(x, 0)
+            tryEnqueue(x, h - 1)
+        }
+        for (y in 0 until h) {
+            tryEnqueue(0, y)
+            tryEnqueue(w - 1, y)
+        }
+
+        while (qHead < qTail) {
+            val cur = queue[qHead++]
+            val cx = cur % w
+            val cy = cur / w
+            if (cx > 0) {
+                val n = cur - 1
+                if (!mask[n] && !exterior[n]) {
+                    exterior[n] = true
+                    queue[qTail++] = n
+                }
+            }
+            if (cx + 1 < w) {
+                val n = cur + 1
+                if (!mask[n] && !exterior[n]) {
+                    exterior[n] = true
+                    queue[qTail++] = n
+                }
+            }
+            if (cy > 0) {
+                val n = cur - w
+                if (!mask[n] && !exterior[n]) {
+                    exterior[n] = true
+                    queue[qTail++] = n
+                }
+            }
+            if (cy + 1 < h) {
+                val n = cur + w
+                if (!mask[n] && !exterior[n]) {
+                    exterior[n] = true
+                    queue[qTail++] = n
+                }
+            }
+        }
+
+        for (i in 0 until total) {
+            if (!exterior[i]) {
+                mask[i] = true
+            }
+        }
+    }
+
+    /**
+     * Paints the exact whole-bubble mask onto the HD bitmap in the exact sampled interior color
+     * with a subtle ~2px anti-aliased edge feather.
+     */
+    private fun paintFeatheredBubbleMask(
+        canvas: Canvas,
+        grid: WorkingPageGrid,
+        maskResult: WholeBubbleMaskResult,
+        sampled: SampledBubbleColor,
+        imgW: Float,
+        imgH: Float
+    ) {
+        val w = maskResult.winW
+        val h = maskResult.winH
+        val mask = maskResult.mask
+        val maskPixels = IntArray(w * h)
+        val opaqueColor = Color.argb(255, sampled.r, sampled.g, sampled.b)
+        val featherColor = Color.argb(115, sampled.r, sampled.g, sampled.b)
+
+        for (y in 0 until h) {
+            val rowOff = y * w
+            for (x in 0 until w) {
+                val idx = rowOff + x
+                if (mask[idx]) {
+                    maskPixels[idx] = opaqueColor
+                } else {
+                    val touchesMask =
+                        (x > 0 && mask[idx - 1]) ||
+                            (x + 1 < w && mask[idx + 1]) ||
+                            (y > 0 && mask[idx - w]) ||
+                            (y + 1 < h && mask[idx + w])
+                    maskPixels[idx] = if (touchesMask) featherColor else Color.TRANSPARENT
+                }
+            }
+        }
+
+        val maskBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        try {
+            maskBitmap.setPixels(maskPixels, 0, w, 0, 0, w, h)
+            val srcRect = Rect(0, 0, w, h)
+            val dstRect = RectF(
+                (maskResult.winL * grid.invScaleX).coerceIn(0f, imgW),
+                (maskResult.winT * grid.invScaleY).coerceIn(0f, imgH),
+                ((maskResult.winL + w) * grid.invScaleX).coerceIn(0f, imgW),
+                ((maskResult.winT + h) * grid.invScaleY).coerceIn(0f, imgH)
+            )
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(maskBitmap, srcRect, dstRect, paint)
+        } finally {
+            maskBitmap.recycle()
+        }
+    }
+
+    /**
+     * Extracts the full usable interior text rectangle from the wiped bubble mask so PASS 2
+     * draws English across the full safe width of the speech bubble instead of squeezing into
+     * a narrow vertical Japanese column strip.
+     */
+    private fun computeUsableInteriorRectHd(
+        mask: BooleanArray,
+        winL: Int,
+        winT: Int,
+        winW: Int,
+        winH: Int,
+        grid: WorkingPageGrid,
+        fallbackRect: RectF,
+        imgW: Float,
+        imgH: Float
+    ): RectF {
+        val rowLeft = IntArray(winH) { -1 }
+        val rowRight = IntArray(winH) { -1 }
+        val rowSpan = IntArray(winH)
+        var maxSpan = 0
+
+        // Find the longest contiguous horizontal mask span on every row
+        for (y in 0 until winH) {
+            val rowOff = y * winW
+            var bestL = -1
+            var bestR = -1
+            var bestLen = 0
+            var curL = -1
+            for (x in 0 until winW) {
+                if (mask[rowOff + x]) {
+                    if (curL == -1) curL = x
+                } else if (curL != -1) {
+                    val len = x - curL
+                    if (len > bestLen) {
+                        bestLen = len
+                        bestL = curL
+                        bestR = x - 1
+                    }
+                    curL = -1
+                }
+            }
+            if (curL != -1) {
+                val len = winW - curL
+                if (len > bestLen) {
+                    bestLen = len
+                    bestL = curL
+                    bestR = winW - 1
+                }
+            }
+            rowLeft[y] = bestL
+            rowRight[y] = bestR
+            rowSpan[y] = bestLen
+            if (bestLen > maxSpan) maxSpan = bestLen
+        }
+
+        if (maxSpan < 4) return fallbackRect
+
+        // Exclude narrow bubble tail tips by keeping rows with at least 42% of max bubble width
+        val minMeaningfulSpan = max(4, (maxSpan * 0.42f).roundToInt())
+        var bodyTop = -1
+        var bodyBot = -1
+        for (y in 0 until winH) {
+            if (rowSpan[y] >= minMeaningfulSpan) {
+                if (bodyTop == -1) bodyTop = y
+                bodyBot = y
+            }
+        }
+        if (bodyTop == -1 || bodyBot <= bodyTop) return fallbackRect
+
+        val bodyH = bodyBot - bodyTop + 1
+        // Inspect the central 64% vertical core to find the widest clean safe horizontal band
+        val coreTop = (bodyTop + (bodyH * 0.18f).roundToInt()).coerceIn(bodyTop, bodyBot)
+        val coreBot = (bodyBot - (bodyH * 0.18f).roundToInt()).coerceIn(coreTop, bodyBot)
+
+        val coreLefts = ArrayList<Int>(coreBot - coreTop + 1)
+        val coreRights = ArrayList<Int>(coreBot - coreTop + 1)
+        for (y in coreTop..coreBot) {
+            if (rowLeft[y] >= 0 && rowRight[y] >= rowLeft[y]) {
+                coreLefts.add(rowLeft[y])
+                coreRights.add(rowRight[y])
+            }
+        }
+        if (coreLefts.isEmpty()) return fallbackRect
+
+        coreLefts.sort()
+        coreRights.sort()
+        // Use conservative inner quartiles (70th percentile of lefts, 30th percentile of rights)
+        // so English fits cleanly inside curved oval/cloud sides while using full bubble width
+        val safeLeftIdx = ((coreLefts.size - 1) * 0.68f).roundToInt().coerceIn(0, coreLefts.lastIndex)
+        val safeRightIdx = ((coreRights.size - 1) * 0.32f).roundToInt().coerceIn(0, coreRights.lastIndex)
+
+        val rawHdL = (winL + coreLefts[safeLeftIdx]) * grid.invScaleX
+        val rawHdR = (winL + coreRights[safeRightIdx] + 1) * grid.invScaleX
+        val rawHdT = (winT + bodyTop) * grid.invScaleY
+        val rawHdB = (winT + bodyBot + 1) * grid.invScaleY
+
+        val hdW = (rawHdR - rawHdL).coerceAtLeast(16f)
+        val hdH = (rawHdB - rawHdT).coerceAtLeast(16f)
+
+        val insetX = (hdW * 0.06f).coerceIn(6f, 22f)
+        val insetY = (hdH * 0.08f).coerceIn(6f, 24f)
+
+        val finalL = (rawHdL + insetX).coerceIn(0f, imgW - 16f)
+        val finalR = (rawHdR - insetX).coerceIn(finalL + 16f, imgW)
+        val finalT = (rawHdT + insetY).coerceIn(0f, imgH - 16f)
+        val finalB = (rawHdB - insetY).coerceIn(finalT + 16f, imgH)
+
+        return RectF(finalL, finalT, finalR, finalB)
+    }
+
+    /**
+     * Fallback for floating narration / dialogue over detailed or dark artwork:
+     * Draws a crisp solid opaque rounded pill (#F8F8FA fill with 2px #1A1A1A border)
+     * covering 100% of the padded `eraseRect` + overlapping OCR boxes.
+     */
+    private fun drawFloatingNarrationPill(
+        canvas: Canvas,
+        paddedEraseRect: RectF,
+        displayText: String,
+        imgW: Float,
+        imgH: Float
+    ): PreparedDialogueDraw {
+        val cardRadius = (min(paddedEraseRect.width(), paddedEraseRect.height()) * 0.16f)
+            .coerceIn(10f, 24f)
+
+        val shadowOffset = 3f
+        val shadowRect = RectF(
+            paddedEraseRect.left + shadowOffset,
+            paddedEraseRect.top + shadowOffset,
+            (paddedEraseRect.right + shadowOffset).coerceAtMost(imgW),
+            (paddedEraseRect.bottom + shadowOffset).coerceAtMost(imgH)
+        )
+        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.argb(56, 17, 17, 24)
+        }
+        canvas.drawRoundRect(shadowRect, cardRadius, cardRadius, shadowPaint)
+
+        val cardFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            color = Color.parseColor("#F8F8FA")
+            alpha = 255
+        }
+        canvas.drawRoundRect(paddedEraseRect, cardRadius, cardRadius, cardFillPaint)
+
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = Color.parseColor("#1A1A1A")
+            strokeWidth = 2f
+        }
+        val insetStroke = 1f
+        val borderRect = RectF(
+            paddedEraseRect.left + insetStroke,
+            paddedEraseRect.top + insetStroke,
+            paddedEraseRect.right - insetStroke,
+            paddedEraseRect.bottom - insetStroke
+        )
+        canvas.drawRoundRect(borderRect, cardRadius, cardRadius, borderPaint)
+
+        val innerPadX = (paddedEraseRect.width() * 0.06f).coerceIn(6f, 16f)
+        val innerPadY = (paddedEraseRect.height() * 0.06f).coerceIn(5f, 14f)
+        val textRect = RectF(
+            paddedEraseRect.left + innerPadX,
+            paddedEraseRect.top + innerPadY,
+            paddedEraseRect.right - innerPadX,
+            paddedEraseRect.bottom - innerPadY
+        )
+        return PreparedDialogueDraw(
+            displayText = displayText,
+            textRect = textRect,
+            textColor = Color.parseColor("#111111")
+        )
+    }
+
+    /**
+     * PASS 2: Draws crisp, large, bold HD English text centered cleanly inside the wiped bubble.
      */
     private fun executePass2DrawEnglish(
         canvas: Canvas,
         item: PreparedDialogueDraw,
-        imgW: Float,
-        imgH: Float
+        imgW: Float
     ) {
         val textRect = item.textRect
         val availW = textRect.width().roundToInt().coerceAtLeast(24)
@@ -408,7 +1106,6 @@ class MangaBubbleRenderer(private val context: Context) {
             letterSpacing = 0.02f
         }
 
-        // Large, clear, HD font sizing calibrated for 1600px+ upscaled canvas
         val minTextSize = (imgW * 0.018f).coerceAtLeast(26f)
         val maxTextSize = (imgW * 0.038f).coerceAtLeast(48f)
 
@@ -428,231 +1125,6 @@ class MangaBubbleRenderer(private val context: Context) {
         canvas.translate(drawX, drawY)
         layout.draw(canvas)
         canvas.restore()
-    }
-
-    /**
-     * Determines light vs dark bubble polarity (average luminance < 95 -> dark #141414, else #FFFFFF)
-     * and detects whether the text is floating over detailed artwork rather than a uniform bubble.
-     */
-    private fun classifyBubble(
-        bitmap: Bitmap,
-        baseRect: RectF,
-        shape: String
-    ): BubbleClassification {
-        val maxX = (bitmap.width - 1).coerceAtLeast(0)
-        val maxY = (bitmap.height - 1).coerceAtLeast(0)
-
-        var lumSum = 0.0
-        var lumCount = 0
-        val gridSteps = 8
-        for (iy in 0..gridSteps) {
-            val y = (baseRect.top + (baseRect.height() * iy) / gridSteps).roundToInt().coerceIn(0, maxY)
-            for (ix in 0..gridSteps) {
-                val x = (baseRect.left + (baseRect.width() * ix) / gridSteps).roundToInt().coerceIn(0, maxX)
-                val c = bitmap.getPixel(x, y)
-                val lum = 0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)
-                lumSum += lum
-                lumCount++
-            }
-        }
-        val avgLum = if (lumCount > 0) lumSum / lumCount else 255.0
-
-        // Sample perimeter ring around baseRect to verify uniform white/dark bubble vs detailed artwork
-        val l = baseRect.left.roundToInt().coerceIn(0, maxX)
-        val t = baseRect.top.roundToInt().coerceIn(0, maxY)
-        val r = baseRect.right.roundToInt().coerceIn(l, maxX)
-        val b = baseRect.bottom.roundToInt().coerceIn(t, maxY)
-
-        val borderLums = ArrayList<Double>(128)
-        var borderNeutralWhite = 0
-        var borderNeutralDark = 0
-        var borderTotal = 0
-
-        fun sampleBorder(px: Int, py: Int) {
-            val cx = px.coerceIn(0, maxX)
-            val cy = py.coerceIn(0, maxY)
-            val c = bitmap.getPixel(cx, cy)
-            val cr = Color.red(c)
-            val cg = Color.green(c)
-            val cb = Color.blue(c)
-            val lum = 0.299 * cr + 0.587 * cg + 0.114 * cb
-            borderLums.add(lum)
-            borderTotal++
-            if (isNeutralBubbleWhite(c)) {
-                borderNeutralWhite++
-            } else if (isNeutralBubbleDark(c)) {
-                borderNeutralDark++
-            }
-        }
-
-        val samples = 16
-        val offsets = intArrayOf(3, 7)
-        for (off in offsets) {
-            for (i in 0..samples) {
-                val x = l + ((r - l) * i) / samples
-                sampleBorder(x, t - off)
-                sampleBorder(x, b + off)
-            }
-            for (i in 0..samples) {
-                val y = t + ((b - t) * i) / samples
-                sampleBorder(l - off, y)
-                sampleBorder(r + off, y)
-            }
-        }
-
-        val isDarkBubble = avgLum < DARK_BUBBLE_AVG_LUM_THRESHOLD && borderNeutralDark >= borderNeutralWhite
-        val matchingNeutral = if (isDarkBubble) borderNeutralDark else borderNeutralWhite
-        val uniformRatio = if (borderTotal > 0) matchingNeutral.toFloat() / borderTotal.toFloat() else 0f
-        val borderVariance = computeVariance(borderLums)
-
-        val isFloating = shape == "none" ||
-            uniformRatio < BORDER_UNIFORM_THRESHOLD ||
-            borderVariance > BORDER_MAX_LUM_VARIANCE
-
-        val fillColor = if (isDarkBubble) Color.parseColor("#141414") else Color.WHITE
-        val textColor = if (isDarkBubble) Color.WHITE else Color.parseColor("#111111")
-
-        return BubbleClassification(
-            isDarkBubble = isDarkBubble,
-            isFloatingOverArtwork = isFloating,
-            fillColor = fillColor,
-            textColor = textColor
-        )
-    }
-
-    /**
-     * Probes outward left/right (and slightly up/down) from [eraseRect] strictly inside pure
-     * neutral bubble white (`r >= 240, g >= 240, b >= 240, max-min <= 12`) or dark bubble fill,
-     * stopping immediately at black bubble outlines or skin/hair/colored artwork.
-     * Recovers the full clean speech-bubble interior width for large horizontal English text.
-     */
-    private fun probeCleanBubbleInterior(
-        bitmap: Bitmap,
-        eraseRect: RectF,
-        isDarkBubble: Boolean,
-        imgW: Float,
-        imgH: Float
-    ): RectF? {
-        val bw = bitmap.width
-        val bh = bitmap.height
-        val maxX = bw - 1
-        val maxY = bh - 1
-        if (maxX <= 0 || maxY <= 0) return null
-
-        fun isCleanBg(c: Int): Boolean {
-            return if (isDarkBubble) isNeutralBubbleDark(c) else isNeutralBubbleWhite(c)
-        }
-
-        val maxProbeX = max(eraseRect.width() * 0.45f, imgW * 0.09f).roundToInt().coerceAtMost(bw / 4)
-        val maxProbeY = max(eraseRect.height() * 0.22f, imgH * 0.04f).roundToInt().coerceAtMost(bh / 8)
-
-        val leftEdges = IntArray(7)
-        val rightEdges = IntArray(7)
-        val startL = eraseRect.left.roundToInt().coerceIn(0, maxX)
-        val startR = eraseRect.right.roundToInt().coerceIn(startL, maxX)
-        val startT = eraseRect.top.roundToInt().coerceIn(0, maxY)
-        val startB = eraseRect.bottom.roundToInt().coerceIn(startT, maxY)
-        val hSpan = (startB - startT).coerceAtLeast(1)
-        val wSpan = (startR - startL).coerceAtLeast(1)
-
-        // Probe horizontally along 7 scanlines across the vertical core (20%..80%)
-        for (i in 0 until 7) {
-            val frac = 0.20f + (i * 0.10f)
-            val y = (startT + (hSpan * frac).roundToInt()).coerceIn(0, maxY)
-
-            var lx = startL
-            var steps = 0
-            while (lx > 0 && steps < maxProbeX && isCleanBg(bitmap.getPixel(lx - 1, y))) {
-                lx--
-                steps++
-            }
-            leftEdges[i] = lx
-
-            var rx = startR
-            steps = 0
-            while (rx < maxX && steps < maxProbeX && isCleanBg(bitmap.getPixel(rx + 1, y))) {
-                rx++
-                steps++
-            }
-            rightEdges[i] = rx
-        }
-
-        // Probe vertically along 5 columns across the horizontal core (25%..75%)
-        val topEdges = IntArray(5)
-        val botEdges = IntArray(5)
-        for (i in 0 until 5) {
-            val frac = 0.25f + (i * 0.125f)
-            val x = (startL + (wSpan * frac).roundToInt()).coerceIn(0, maxX)
-
-            var ty = startT
-            var steps = 0
-            while (ty > 0 && steps < maxProbeY && isCleanBg(bitmap.getPixel(x, ty - 1))) {
-                ty--
-                steps++
-            }
-            topEdges[i] = ty
-
-            var by = startB
-            steps = 0
-            while (by < maxY && steps < maxProbeY && isCleanBg(bitmap.getPixel(x, by + 1))) {
-                by++
-                steps++
-            }
-            botEdges[i] = by
-        }
-
-        leftEdges.sort()
-        rightEdges.sort()
-        topEdges.sort()
-        botEdges.sort()
-
-        // Use conservative inner percentile so curved bubble outlines and hair spikes are NEVER crossed
-        val wallGuard = 3f
-        val safeLeft = (leftEdges[4].toFloat() + wallGuard).coerceAtMost(eraseRect.left)
-        val safeRight = (rightEdges[2].toFloat() - wallGuard).coerceAtLeast(eraseRect.right)
-        val safeTop = (topEdges[3].toFloat() + wallGuard).coerceAtMost(eraseRect.top)
-        val safeBottom = (botEdges[1].toFloat() - wallGuard).coerceAtLeast(eraseRect.bottom)
-
-        val probed = RectF(
-            safeLeft.coerceIn(0f, imgW),
-            safeTop.coerceIn(0f, imgH),
-            safeRight.coerceIn(0f, imgW),
-            safeBottom.coerceIn(0f, imgH)
-        )
-        return if (probed.width() >= eraseRect.width() && probed.height() >= eraseRect.height()) {
-            probed
-        } else {
-            null
-        }
-    }
-
-    private fun isNeutralBubbleWhite(c: Int): Boolean {
-        val r = Color.red(c)
-        val g = Color.green(c)
-        val b = Color.blue(c)
-        if (r < 240 || g < 240 || b < 240) return false
-        return (maxOf(r, g, b) - minOf(r, g, b)) <= 12
-    }
-
-    private fun isNeutralBubbleDark(c: Int): Boolean {
-        val r = Color.red(c)
-        val g = Color.green(c)
-        val b = Color.blue(c)
-        if (r > 32 || g > 32 || b > 32) return false
-        return (maxOf(r, g, b) - minOf(r, g, b)) <= 12
-    }
-
-    private fun computeVariance(values: List<Double>): Double {
-        if (values.size < 2) return 0.0
-        var sum = 0.0
-        for (v in values) sum += v
-        val mean = sum / values.size
-        var sqSum = 0.0
-        for (v in values) {
-            val d = v - mean
-            sqSum += d * d
-        }
-        return sqSum / values.size
     }
 
     private fun drawSfxOverlay(
@@ -707,12 +1179,6 @@ class MangaBubbleRenderer(private val context: Context) {
         canvas.restore()
     }
 
-    /**
-     * Binary-searches the largest crisp HD font size inside [[preferredMinSize], [maxTextSize]]
-     * that fits cleanly inside [maxWidth] x [maxHeight] with zero mid-word breaks.
-     * If a tiny bubble cannot fit even [preferredMinSize] without overflowing or splitting a word,
-     * falls back cleanly to the largest fitting size down to 14f so text is never clipped.
-     */
     private fun fitHdMangaTextLayout(
         text: String,
         paint: TextPaint,

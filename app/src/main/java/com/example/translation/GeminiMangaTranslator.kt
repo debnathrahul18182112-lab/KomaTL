@@ -219,6 +219,8 @@ class GeminiMangaTranslator {
 
             var allKeysRateLimited = true
             var sawServerOverload = false
+            var triggerLiteFallback = false
+            var fallbackKeyIdx = currentKeyIdx
             var lastErrorMessage = "Translation request failed."
 
             for (attemptOffset in 0 until totalKeys) {
@@ -256,6 +258,11 @@ class GeminiMangaTranslator {
 
                     is HttpCallResult.RateLimited -> {
                         lastErrorMessage = httpResult.detail
+                        if (!hasFallenBackToLite) {
+                            triggerLiteFallback = true
+                            fallbackKeyIdx = keyIdx
+                            break
+                        }
                         if (attemptOffset < totalKeys - 1) {
                             val nextIdx = (keyIdx + 1) % totalKeys
                             onStatusUpdate(
@@ -268,6 +275,11 @@ class GeminiMangaTranslator {
                     is HttpCallResult.AuthError -> {
                         allKeysRateLimited = false
                         lastErrorMessage = "Key #${keyIdx + 1} rejected: ${httpResult.detail}"
+                        if (!hasFallenBackToLite && httpResult.httpCode == 403) {
+                            triggerLiteFallback = true
+                            fallbackKeyIdx = keyIdx
+                            break
+                        }
                         if (attemptOffset < totalKeys - 1) {
                             val nextIdx = (keyIdx + 1) % totalKeys
                             onStatusUpdate(
@@ -279,6 +291,15 @@ class GeminiMangaTranslator {
 
                     is HttpCallResult.FatalError -> {
                         allKeysRateLimited = false
+                        if (!hasFallenBackToLite &&
+                            (httpResult.httpCode == 400 ||
+                                httpResult.httpCode == 403 ||
+                                httpResult.httpCode == 404)
+                        ) {
+                            triggerLiteFallback = true
+                            fallbackKeyIdx = keyIdx
+                            break
+                        }
                         lastErrorMessage = if (httpResult.httpCode == 404) {
                             "Model \"$activeModelId\" is not enabled on this API key (404). Open Settings and tap \"Detect Models\" to pick a supported model."
                         } else {
@@ -289,6 +310,19 @@ class GeminiMangaTranslator {
                         }
                     }
                 }
+            }
+
+            if (triggerLiteFallback && !hasFallenBackToLite) {
+                hasFallenBackToLite = true
+                activeModelId = FALLBACK_MODEL_ID
+                overloadRound = 0
+                retryRound = 0
+                onStatusUpdate(
+                    "Falling back to $FALLBACK_MODEL_ID...",
+                    fallbackKeyIdx
+                )
+                delay(350L)
+                continue
             }
 
             if (sawServerOverload) {
@@ -310,10 +344,10 @@ class GeminiMangaTranslator {
                     overloadRound = 0
                     retryRound = 0
                     onStatusUpdate(
-                        "$requestedModelId is busy (503) — switching seamlessly to $FALLBACK_MODEL_ID…",
+                        "Falling back to $FALLBACK_MODEL_ID...",
                         currentKeyIdx
                     )
-                    delay(600L)
+                    delay(400L)
                     continue
                 } else {
                     return@withContext PageTranslationResult.Failure(
@@ -323,15 +357,15 @@ class GeminiMangaTranslator {
             }
 
             if (allKeysRateLimited && autoRetryRateLimit && retryRound < BACKOFF_SECONDS.size) {
-                if (!hasFallenBackToLite && retryRound >= 1) {
+                if (!hasFallenBackToLite) {
                     hasFallenBackToLite = true
                     activeModelId = FALLBACK_MODEL_ID
                     retryRound = 0
                     onStatusUpdate(
-                        "$requestedModelId hit rate limit — switching to $FALLBACK_MODEL_ID…",
+                        "Falling back to $FALLBACK_MODEL_ID...",
                         currentKeyIdx
                     )
-                    delay(600L)
+                    delay(400L)
                     continue
                 }
                 val waitSec = BACKOFF_SECONDS[retryRound]
@@ -405,9 +439,9 @@ class GeminiMangaTranslator {
         ocrBlocks: List<OcrBlock>
     ): String {
         val sfxRule = if (translateSfx) {
-            "Also include major handwritten sound effects (SFX) with \"isSfx\": true and \"shape\": \"none\". Keep SFX concise (1-2 words such as SLAM, WHOOSH, FWOOO)."
+            "Use \"isSfx\": true ONLY for standalone drawn onomatopoeia/sound effects (e.g., \"BOOM\", \"GRAB\", \"THUMP\", \"SLAM\", \"WHOOSH\") with \"shape\": \"none\". NEVER mark spoken dialogue, shouts, whispers, thought bubbles, or narration as \"isSfx\": true — even if the text is bold, stylized, or colored (red, pink, blue)."
         } else {
-            "Do NOT include handwritten sound effects (SFX / onomatopoeia) — omit any OCR block that is purely SFX, and translate ONLY speech bubbles, thought bubbles, shout bubbles, narration boxes, and chapter titles."
+            "Do NOT include handwritten sound effects (SFX / onomatopoeia) — omit any OCR block that is purely SFX, and translate ONLY speech bubbles, thought bubbles, shout bubbles, narration boxes, and chapter titles with \"isSfx\": false."
         }
 
         val ocrSection = if (ocrBlocks.isNotEmpty()) {
@@ -431,11 +465,14 @@ $ocrSection
 
 TASK INSTRUCTIONS:
 1. Review every numbered OCR block above together with the manga page image:
-   a) For EVERY numbered OCR block that contains real dialogue, thought, narration, or (if SFX enabled) sound effects, return its matching "id", its exact refined "box_2d": [ymin, xmin, ymax, xmax] (integers 0..1000) tightly covering ALL Japanese characters AND furigana inside that bubble WITHOUT extending onto character faces, hair, or outside the bubble border, and its natural English translation in "text".
-   b) Omit page numbers, magazine margins, scanlator watermarks, or stray non-text OCR noise completely (do NOT return those IDs).
-   c) Visually inspect EVERY panel from TOP to BOTTOM, RIGHT to LEFT and ALSO add any valid speech bubble, narration box, chapter title, or (if SFX enabled) SFX that OCR missed — set "id": -1 with accurate "box_2d" coordinates tightly covering all Japanese characters and furigana inside that bubble.
-   d) If two OCR blocks split a single speech bubble, combine their full translation under the primary OCR block's "id" and set "box_2d" to tightly cover all Japanese text and furigana inside that bubble (omitting the redundant fragment ID).
-2. $sfxRule
+   a) Return strictly ONE single entry and ONE single "box_2d" per speech bubble, thought bubble, or narration box (NEVER output two overlapping entries for the same speech bubble, and NEVER duplicate spoken text as both dialogue and SFX).
+   b) For EVERY valid speech bubble, thought bubble, narration box, or (if SFX enabled) sound effect, return its matching OCR "id" (or -1 if OCR missed it), its exact refined "box_2d": [ymin, xmin, ymax, xmax] (integers 0..1000) covering ALL Japanese characters AND furigana inside that bubble WITHOUT extending onto character faces, hair, or outside the bubble border, and its natural English translation in "text".
+   c) Omit page numbers, magazine margins, scanlator watermarks, or stray non-text OCR noise completely (do NOT return those IDs).
+   d) Visually inspect EVERY panel from TOP to BOTTOM, RIGHT to LEFT and ALSO add any valid speech bubble, narration box, chapter title, or (if SFX enabled) SFX that OCR missed — set "id": -1 with accurate "box_2d" coordinates covering all Japanese characters and furigana inside that bubble.
+   e) If two or more OCR blocks split a single speech bubble, combine their full translation into ONE single entry under the primary OCR block's "id" with "isSfx": false and set "box_2d" to cover all Japanese text and furigana inside that bubble (omitting redundant fragment IDs).
+2. STRICT isSfx RULE:
+   - ALL spoken dialogue, shouts, whispers, thought bubbles, and narration MUST have "isSfx": false (even colored red/pink/blue text or hand-lettered dialogue inside bubbles).
+   - $sfxRule
 3. Set "shape" to:
    - "oval" for rounded, oval, cloud, double-lobed, or spiky speech/thought bubbles
    - "rect" for rectangular narration or caption boxes
@@ -489,8 +526,8 @@ If the page has no translatable text, return [].
     private sealed interface HttpCallResult {
         data class Success(val responseBody: String) : HttpCallResult
         data class ServerOverloaded(val httpCode: Int, val detail: String) : HttpCallResult
-        data class RateLimited(val detail: String) : HttpCallResult
-        data class AuthError(val detail: String) : HttpCallResult
+        data class RateLimited(val httpCode: Int, val detail: String) : HttpCallResult
+        data class AuthError(val httpCode: Int, val detail: String) : HttpCallResult
         data class FatalError(val httpCode: Int, val detail: String) : HttpCallResult
     }
 
@@ -542,10 +579,10 @@ If the page has no translatable text, return [].
                         HttpCallResult.ServerOverloaded(code, apiErrorMsg)
 
                     code == 429 || lower.contains("resource_exhausted") || lower.contains("quota") ->
-                        HttpCallResult.RateLimited(apiErrorMsg)
+                        HttpCallResult.RateLimited(code, apiErrorMsg)
 
                     code == 401 || code == 403 || lower.contains("api_key_invalid") ->
-                        HttpCallResult.AuthError(apiErrorMsg)
+                        HttpCallResult.AuthError(code, apiErrorMsg)
 
                     else -> HttpCallResult.FatalError(code, "Gemini API error ($code): $apiErrorMsg")
                 }
@@ -840,7 +877,174 @@ If the page has no translatable text, return [].
                 )
             )
         }
-        return results
+        return deduplicateOverlappingBubbles(results, ocrBlocks)
+    }
+
+    /**
+     * Deduplicates any bubbles whose bounding boxes overlap by > 30% of the smaller box's area,
+     * merging them into ONE `isSfx = false` bubble with the union `box_2d`, union `eraseRect`,
+     * merged non-duplicate English text, and full coverage of all overlapping ML Kit OCR blocks.
+     */
+    private fun deduplicateOverlappingBubbles(
+        bubbles: List<TranslatedBubble>,
+        ocrBlocks: List<OcrBlock>
+    ): List<TranslatedBubble> {
+        if (bubbles.size <= 1) return bubbles
+
+        val working = bubbles.toMutableList()
+        var mergedAny = true
+        while (mergedAny) {
+            mergedAny = false
+            outer@ for (i in 0 until working.size) {
+                for (j in i + 1 until working.size) {
+                    val a = working[i]
+                    val b = working[j]
+                    if (overlapRatioOfSmallerBox(a, b) > 0.30f) {
+                        working[i] = mergeOverlappingPair(a, b, ocrBlocks)
+                        working.removeAt(j)
+                        mergedAny = true
+                        break@outer
+                    }
+                }
+            }
+        }
+        return working
+    }
+
+    private fun overlapRatioOfSmallerBox(a: TranslatedBubble, b: TranslatedBubble): Float {
+        val interL = max(a.xmin, b.xmin)
+        val interT = max(a.ymin, b.ymin)
+        val interR = min(a.xmax, b.xmax)
+        val interB = min(a.ymax, b.ymax)
+        if (interR <= interL || interB <= interT) return 0f
+
+        val interArea = (interR - interL) * (interB - interT)
+        val areaA = max(1, (a.xmax - a.xmin) * (a.ymax - a.ymin))
+        val areaB = max(1, (b.xmax - b.xmin) * (b.ymax - b.ymin))
+        val smallerArea = min(areaA, areaB).coerceAtLeast(1)
+        return interArea.toFloat() / smallerArea.toFloat()
+    }
+
+    private fun mergeOverlappingPair(
+        a: TranslatedBubble,
+        b: TranslatedBubble,
+        ocrBlocks: List<OcrBlock>
+    ): TranslatedBubble {
+        val uYmin = min(a.ymin, b.ymin).coerceIn(0, 1000)
+        val uXmin = min(a.xmin, b.xmin).coerceIn(0, 1000)
+        val uYmax = max(a.ymax, b.ymax).coerceIn(uYmin, 1000)
+        val uXmax = max(a.xmax, b.xmax).coerceIn(uXmin, 1000)
+
+        var eYmin = min(min(a.eraseYmin, b.eraseYmin), uYmin)
+        var eXmin = min(min(a.eraseXmin, b.eraseXmin), uXmin)
+        var eYmax = max(max(a.eraseYmax, b.eraseYmax), uYmax)
+        var eXmax = max(max(a.eraseXmax, b.eraseXmax), uXmax)
+
+        var ocrYmin = minNullable(a.ocrYmin, b.ocrYmin)
+        var ocrXmin = minNullable(a.ocrXmin, b.ocrXmin)
+        var ocrYmax = maxNullable(a.ocrYmax, b.ocrYmax)
+        var ocrXmax = maxNullable(a.ocrXmax, b.ocrXmax)
+
+        // Ensure every ML Kit OCR block overlapping the merged union box is covered in eraseRect
+        val mergedArea = max(1, (uYmax - uYmin) * (uXmax - uXmin))
+        for (block in ocrBlocks) {
+            val interL = max(uXmin, block.xmin)
+            val interT = max(uYmin, block.ymin)
+            val interR = min(uXmax, block.xmax)
+            val interB = min(uYmax, block.ymax)
+            if (interR <= interL || interB <= interT) continue
+
+            val ocrArea = max(1, (block.xmax - block.xmin) * (block.ymax - block.ymin))
+            val interArea = (interR - interL) * (interB - interT)
+            val ocrContainment = interArea.toFloat() / ocrArea.toFloat()
+            val candYmin = min(eYmin, block.ymin)
+            val candXmin = min(eXmin, block.xmin)
+            val candYmax = max(eYmax, block.ymax)
+            val candXmax = max(eXmax, block.xmax)
+            val candArea = (candYmax - candYmin) * (candXmax - candXmin)
+            if (candArea > max(mergedArea, ocrArea) * 2.8f && ocrContainment < 0.40f) continue
+
+            eYmin = candYmin
+            eXmin = candXmin
+            eYmax = candYmax
+            eXmax = candXmax
+            ocrYmin = minNullable(ocrYmin, block.ymin)
+            ocrXmin = minNullable(ocrXmin, block.xmin)
+            ocrYmax = maxNullable(ocrYmax, block.ymax)
+            ocrXmax = maxNullable(ocrXmax, block.xmax)
+        }
+
+        val mergedShape = when {
+            a.shape == "rect" || b.shape == "rect" -> "rect"
+            a.shape == "oval" || b.shape == "oval" -> "oval"
+            else -> "oval"
+        }
+
+        val mergedText = mergeNonDuplicateBubbleText(a, b)
+        val mergedId = when {
+            a.id > 0 -> a.id
+            b.id > 0 -> b.id
+            else -> -1
+        }
+
+        return TranslatedBubble(
+            ymin = uYmin,
+            xmin = uXmin,
+            ymax = uYmax,
+            xmax = uXmax,
+            text = mergedText,
+            isSfx = false,
+            shape = mergedShape,
+            id = mergedId,
+            ocrYmin = ocrYmin,
+            ocrXmin = ocrXmin,
+            ocrYmax = ocrYmax,
+            ocrXmax = ocrXmax,
+            eraseYmin = eYmin.coerceIn(0, 1000),
+            eraseXmin = eXmin.coerceIn(0, 1000),
+            eraseYmax = eYmax.coerceIn(eYmin, 1000),
+            eraseXmax = eXmax.coerceIn(eXmin, 1000)
+        )
+    }
+
+    private fun mergeNonDuplicateBubbleText(a: TranslatedBubble, b: TranslatedBubble): String {
+        val ta = a.text.trim()
+        val tb = b.text.trim()
+        if (ta.isEmpty()) return tb
+        if (tb.isEmpty()) return ta
+
+        val normA = ta.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+        val normB = tb.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+
+        if (normA == normB) {
+            return if (!a.isSfx && b.isSfx) ta else if (a.isSfx && !b.isSfx) tb else if (ta.length >= tb.length) ta else tb
+        }
+        if (normA.isNotEmpty() && normB.contains(normA)) return tb
+        if (normB.isNotEmpty() && normA.contains(normB)) return ta
+
+        // If one was misclassified as SFX overlapping real dialogue with shorter noise, prefer the dialogue
+        if (!a.isSfx && b.isSfx && tb.length <= ta.length) return ta
+        if (a.isSfx && !b.isSfx && ta.length <= tb.length) return tb
+
+        // Manga reads right-to-left, then top-to-bottom
+        val aCx = (a.xmin + a.xmax) / 2
+        val bCx = (b.xmin + b.xmax) / 2
+        val aCy = (a.ymin + a.ymax) / 2
+        val bCy = (b.ymin + b.ymax) / 2
+        val aFirst = if (abs(aCx - bCx) > 25) aCx > bCx else aCy <= bCy
+        return if (aFirst) "$ta $tb" else "$tb $ta"
+    }
+
+    private fun minNullable(a: Int?, b: Int?): Int? = when {
+        a == null -> b
+        b == null -> a
+        else -> min(a, b)
+    }
+
+    private fun maxNullable(a: Int?, b: Int?): Int? = when {
+        a == null -> b
+        b == null -> a
+        else -> max(a, b)
     }
 
     /**

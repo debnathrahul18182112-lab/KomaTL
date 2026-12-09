@@ -52,42 +52,47 @@ enum class ModelPreset(
     GEMINI_3_5_FLASH_LITE(
         modelId = "gemini-3.5-flash-lite",
         title = "gemini-3.5-flash-lite",
-        description = "Default - High Quota & Fastest (Free Tier)"
+        description = "Default - Fastest & High Free Quota"
     ),
     GEMINI_4_HYDROGEN(
         modelId = "gemini-4-hydrogen",
         title = "gemini-4-hydrogen",
-        description = "Gemini 4 Fast & Accurate"
+        description = "Gemini 4 - Smart & Accurate (Free Tier)"
     ),
     GEMINI_3_8_FLASH(
         modelId = "gemini-3.8-flash",
         title = "gemini-3.8-flash",
-        description = "Smart Flash Multimodal"
-    ),
-    GEMINI_4_NEON(
-        modelId = "gemini-4-neon",
-        title = "gemini-4-neon",
-        description = "Deep Reasoning (Paid API Billing)"
-    ),
-    GEMINI_4_CARBON(
-        modelId = "gemini-4-carbon",
-        title = "gemini-4-carbon",
-        description = "Strongest Reasoning (Paid API Billing)"
+        description = "Smart Flash Multimodal (Free Tier)"
     ),
     CUSTOM(
         modelId = "custom",
         title = "Custom Model",
-        description = "Use any detected or custom Gemini model ID"
+        description = "Specify any custom Gemini model ID"
     );
 
     companion object {
         const val DEFAULT_MODEL_ID = "gemini-3.5-flash-lite"
 
+        fun isPaidOrDeprecatedModel(value: String?): Boolean {
+            val normalized = value?.trim()?.lowercase().orEmpty()
+            if (normalized.isEmpty()) return false
+            return normalized == "gemini-4-neon" ||
+                normalized == "gemini_4_neon" ||
+                normalized == "gemini-4-carbon" ||
+                normalized == "gemini_4_carbon" ||
+                normalized.startsWith("gemini-2.5-") ||
+                normalized.startsWith("gemini_2_5_")
+        }
+
         fun fromStored(value: String?): ModelPreset {
             val trimmed = value?.trim().orEmpty()
-            if (trimmed.isEmpty()) return GEMINI_3_5_FLASH_LITE
-            return entries.firstOrNull { it.name == trimmed || it.modelId == trimmed }
-                ?: GEMINI_3_5_FLASH_LITE
+            if (trimmed.isEmpty() || isPaidOrDeprecatedModel(trimmed)) {
+                return GEMINI_3_5_FLASH_LITE
+            }
+            return entries.firstOrNull {
+                it.name.equals(trimmed, ignoreCase = true) ||
+                    it.modelId.equals(trimmed, ignoreCase = true)
+            } ?: GEMINI_3_5_FLASH_LITE
         }
     }
 }

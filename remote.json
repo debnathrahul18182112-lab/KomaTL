@@ -1,7 +1,7 @@
 {
-  "latestVersion": "1.8.0",
-  "latestVersionCode": 9,
-  "releaseNotes": "- Fixed Google Sign-In alert: automatically falls back to Android's system Google account picker when Credential Manager has no credential or an unregistered client ID\n- Full 2-way KomaVault integration: receive chapters directly from KomaVault via ACTION_IMPORT_FOR_TRANSLATION, ACTION_SEND, or ACTION_VIEW with an instant \"Start English Translation Now\" prompt\n- Outgoing \"Read in KomaVault\" FileProvider handoff packages translated chapters into filesDir/shared/<Title>-EN.cbz and opens directly in KomaVault (with system chooser fallback)\n- Non-destructive Shared GitHub Gist Sync: fetches existing Gist JSON first and merges komatl_chapters & komatl_updated_at without overwriting KomaVault data",
-  "apkUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.8.0/KomaTL-v1.8.0.apk",
-  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.8.0/KomaTL-v1.8.0.apk"
+  "latestVersion": "1.9.0",
+  "latestVersionCode": 10,
+  "releaseNotes": "- Whole-bubble interior masking: samples exact speech bubble interior colors (white, lavender, cream, light grey, or dark), bridges all Japanese kanji, colored text, and furigana via morphological closing + bounded BFS flood-fill, and fills cleanly with a subtle 2px feather without touching borders or character artwork\n- Full-width English typesetting across each wiped bubble interior, plus crisp opaque rounded pill cards for floating narration over detailed artwork\n- Free-Tier model list cleanup: removed Paid-Tier-only gemini-4-neon and gemini-4-carbon from presets with automatic migration of older saved models to gemini-3.5-flash-lite\n- Automatic Free-Tier fallback to gemini-3.5-flash-lite on HTTP 400/403/404/429 and automatic deduplication of overlapping speech bubbles",
+  "apkUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.9.0/KomaTL-v1.9.0.apk",
+  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.9.0/KomaTL-v1.9.0.apk"
 }

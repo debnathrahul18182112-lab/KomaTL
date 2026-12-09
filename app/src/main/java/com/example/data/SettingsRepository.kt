@@ -33,8 +33,22 @@ class SettingsRepository(context: Context) {
     fun loadSettings(): AppSettings {
         val keys = parseApiKeys(prefs.getString(KEY_API_KEYS_JSON, null))
         val rawStoredPreset = prefs.getString(KEY_MODEL_PRESET, null)
-        val customModel = prefs.getString(KEY_CUSTOM_MODEL, "").orEmpty()
-        val preset = ModelPreset.fromStored(rawStoredPreset)
+        var customModel = prefs.getString(KEY_CUSTOM_MODEL, "").orEmpty()
+        var preset = ModelPreset.fromStored(rawStoredPreset)
+
+        // Auto-migrate previously saved paid-only or deprecated models to Free-Tier default
+        val presetNeedsMigration = ModelPreset.isPaidOrDeprecatedModel(rawStoredPreset)
+        val customNeedsMigration =
+            preset == ModelPreset.CUSTOM && ModelPreset.isPaidOrDeprecatedModel(customModel)
+        if (presetNeedsMigration || customNeedsMigration) {
+            preset = ModelPreset.GEMINI_3_5_FLASH_LITE
+            val editor = prefs.edit().putString(KEY_MODEL_PRESET, ModelPreset.DEFAULT_MODEL_ID)
+            if (ModelPreset.isPaidOrDeprecatedModel(customModel)) {
+                customModel = ""
+                editor.remove(KEY_CUSTOM_MODEL)
+            }
+            editor.apply()
+        }
 
         val translateSfx = prefs.getBoolean(KEY_TRANSLATE_SFX, true)
         val autoRetry = prefs.getBoolean(KEY_AUTO_RETRY_429, true)
@@ -172,10 +186,16 @@ class SettingsRepository(context: Context) {
     ): AppSettings {
         val editor = prefs.edit().putLong(KEY_LAST_SYNC_AT, syncedAt)
         if (!modelPresetId.isNullOrBlank()) {
-            editor.putString(KEY_MODEL_PRESET, ModelPreset.fromStored(modelPresetId).modelId)
+            val migratedPreset = ModelPreset.fromStored(modelPresetId)
+            editor.putString(KEY_MODEL_PRESET, migratedPreset.modelId)
         }
         if (customModelId != null) {
-            editor.putString(KEY_CUSTOM_MODEL, customModelId)
+            if (ModelPreset.isPaidOrDeprecatedModel(customModelId)) {
+                editor.putString(KEY_MODEL_PRESET, ModelPreset.DEFAULT_MODEL_ID)
+                editor.remove(KEY_CUSTOM_MODEL)
+            } else {
+                editor.putString(KEY_CUSTOM_MODEL, customModelId)
+            }
         }
         if (translateSfx != null) {
             editor.putBoolean(KEY_TRANSLATE_SFX, translateSfx)
