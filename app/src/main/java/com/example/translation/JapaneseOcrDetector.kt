@@ -115,7 +115,7 @@ class JapaneseOcrDetector {
                     val box = line.boundingBox ?: continue
                     if (clean.isEmpty()) continue
                     val clamped = clampRect(box, imgW, imgH)
-                    if (clamped.width() < 4 || clamped.height() < 4) continue
+                    if (clamped.width() < 3 || clamped.height() < 3) continue
                     if (clamped.width() < 7 && clamped.height() < 7) continue
                     out.add(
                         RawLineBox(
@@ -346,12 +346,13 @@ class JapaneseOcrDetector {
             val sat = maxOf(r, g, b) - minOf(r, g, b)
 
             total++
-            val isArt = sat >= 54 && lum < 232.0
+            // Strict neutral-chroma check: pale skin tones always have higher chroma or lower channels
             val isInteriorPx = if (isDarkBubble) {
-                lum <= 85.0 && sat < 45
+                r <= 28 && g <= 28 && b <= 28 && sat <= 10
             } else {
-                lum >= 185.0 && sat < 58
+                r >= 242 && g >= 242 && b >= 242 && sat <= 10
             }
+            val isArt = !isInteriorPx && sat > 14 && lum in 40.0..248.0
             val isWallPx = if (isDarkBubble) lum >= 165.0 else lum <= 95.0
 
             if (isArt) saturatedArt++
@@ -366,10 +367,10 @@ class JapaneseOcrDetector {
         }
 
         if (total == 0) return true
-        // Reject if we crossed a solid border wall or colored artwork strip
-        if (saturatedArt > total * 0.22f) return false
+        // Reject if we crossed a solid border wall, pale skin, or colored artwork strip
+        if (saturatedArt > total * 0.18f) return false
         if (maxWallRun >= 3 && interior < total * 0.78f) return false
-        return interior >= total * 0.65f
+        return interior >= total * 0.68f
     }
 
     private fun isVerticalSpanCleanBubble(
@@ -396,12 +397,12 @@ class JapaneseOcrDetector {
             val sat = maxOf(r, g, b) - minOf(r, g, b)
 
             total++
-            val isArt = sat >= 54 && lum < 232.0
             val isInteriorPx = if (isDarkBubble) {
-                lum <= 85.0 && sat < 45
+                r <= 28 && g <= 28 && b <= 28 && sat <= 10
             } else {
-                lum >= 185.0 && sat < 58
+                r >= 242 && g >= 242 && b >= 242 && sat <= 10
             }
+            val isArt = !isInteriorPx && sat > 14 && lum in 40.0..248.0
             val isWallPx = if (isDarkBubble) lum >= 165.0 else lum <= 95.0
 
             if (isArt) saturatedArt++
@@ -416,9 +417,9 @@ class JapaneseOcrDetector {
         }
 
         if (total == 0) return true
-        if (saturatedArt > total * 0.22f) return false
+        if (saturatedArt > total * 0.18f) return false
         if (maxWallRun >= 3 && interior < total * 0.78f) return false
-        return interior >= total * 0.65f
+        return interior >= total * 0.68f
     }
 
     private fun isRegionDarkBubble(bitmap: Bitmap, rect: Rect): Boolean {
@@ -434,9 +435,15 @@ class JapaneseOcrDetector {
             for (ix in 0..steps) {
                 val x = (rect.left + (rect.width() * ix) / steps).coerceIn(0, bw)
                 val p = bitmap.getPixel(x, y)
-                val lum = 0.299 * Color.red(p) + 0.587 * Color.green(p) + 0.114 * Color.blue(p)
-                if (lum >= 155.0) light++
-                else if (lum <= 75.0) dark++
+                val r = Color.red(p)
+                val g = Color.green(p)
+                val b = Color.blue(p)
+                val sat = maxOf(r, g, b) - minOf(r, g, b)
+                if (r >= 230 && g >= 230 && b >= 230 && sat <= 14) {
+                    light++
+                } else if (r <= 34 && g <= 34 && b <= 34 && sat <= 14) {
+                    dark++
+                }
             }
         }
         return dark > light && dark >= (steps + 1) * (steps + 1) * 0.45
