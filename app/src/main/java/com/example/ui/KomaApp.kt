@@ -113,6 +113,7 @@ import com.example.ui.theme.GlassCard
 import com.example.ui.theme.GlassNavSurface
 import com.example.ui.theme.GlassSurface
 import com.example.ui.theme.GlassSurfaceHighest
+import com.example.ui.theme.KomaTLTheme
 import com.example.ui.theme.glassBorderBrush
 
 private enum class KomaTab(
@@ -155,6 +156,24 @@ fun KomaApp(
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    KomaTLTheme(themePreset = uiState.settings.themePreset) {
+        KomaAppContent(
+            viewModel = viewModel,
+            uiState = uiState,
+            incomingRequest = incomingRequest,
+            onConsumeIncomingRequest = onConsumeIncomingRequest
+        )
+    }
+}
+
+@Composable
+private fun KomaAppContent(
+    viewModel: KomaViewModel,
+    uiState: KomaUiState,
+    incomingRequest: IncomingChapterRequest?,
+    onConsumeIncomingRequest: (Long) -> Unit
+) {
+    val context = LocalContext.current
     var selectedTab by rememberSaveable { mutableStateOf(KomaTab.LIBRARY) }
     var showImportSheet by remember { mutableStateOf(false) }
     var exportSheetChapter by remember { mutableStateOf<MangaChapter?>(null) }
@@ -550,6 +569,7 @@ fun KomaApp(
                                         onSelectFetchedModel = viewModel::selectFetchedModel,
                                         onCustomModelChange = viewModel::updateCustomModelId,
                                         onSelectEngineMode = viewModel::selectEngineMode,
+                                        onSelectThemePreset = viewModel::selectThemePreset,
                                         onSaveGroqApiKey = viewModel::updateGroqApiKey,
                                         onSaveOpenRouterApiKey = viewModel::updateOpenRouterApiKey,
                                         onOfflineFallbackChange = viewModel::setOfflineFallbackEnabled,
@@ -731,8 +751,8 @@ private fun TabIconWithOptionalBadge(
         BadgedBox(
             badge = {
                 Badge(
-                    containerColor = AuroraTeal,
-                    contentColor = Color(0xFF03221F)
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
                 ) {
                     Text(
                         text = if (queueCount > 99) "99+" else queueCount.toString(),

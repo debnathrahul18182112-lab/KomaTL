@@ -90,6 +90,7 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.data.ApiKeyEntry
 import com.example.data.AppSettings
+import com.example.data.AppThemePreset
 import com.example.data.ModelPreset
 import com.example.data.TranslationEngineMode
 import com.example.translation.DiscoveredModel
@@ -136,6 +137,7 @@ fun SettingsScreen(
     onSelectFetchedModel: (String) -> Unit,
     onCustomModelChange: (String) -> Unit,
     onSelectEngineMode: (TranslationEngineMode) -> Unit,
+    onSelectThemePreset: (AppThemePreset) -> Unit,
     onSaveGroqApiKey: (String) -> Unit,
     onSaveOpenRouterApiKey: (String) -> Unit,
     onOfflineFallbackChange: (Boolean) -> Unit,
@@ -231,7 +233,15 @@ fun SettingsScreen(
                 )
             }
 
-            // 0. Account & Cross-App Sync (Shared with KomaVault)
+            // 0. App Theme Selector (Crimson Ink, Obsidian Blue, AMOLED Ghost)
+            item(key = "app_theme_section") {
+                AppThemeSelectorCard(
+                    selectedPreset = settings.themePreset,
+                    onSelectPreset = onSelectThemePreset
+                )
+            }
+
+            // 0b. Account & Cross-App Sync (Shared with KomaVault)
             item(key = "google_account_sync_section") {
                 GoogleAccountSyncCard(
                     settings = settings,
@@ -1009,256 +1019,52 @@ fun SettingsScreen(
         )
     }
 
-    // In-App Update Downloader & Installer Dialog (Zero Chrome / Zero GitHub redirect!)
+    // Redesigned 100% Opaque Material 3 In-App Update Dialog (Zero Chrome / Zero GitHub redirect!)
     availableUpdate?.let { updateInfo ->
-        AlertDialog(
-            onDismissRequest = {
-                if (!isDownloadingApk) {
-                    availableUpdate = null
-                }
-            },
-            containerColor = GlassSurfaceHighest,
-            titleContentColor = MaterialTheme.colorScheme.onSurface,
-            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            shape = RoundedCornerShape(26.dp),
-            title = {
-                Column {
-                    Text(
-                        text = stringResource(R.string.settings_update_available_title),
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = stringResource(
-                            R.string.settings_update_version_change,
-                            BuildConfig.VERSION_NAME,
-                            updateInfo.latestVersion
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = updateInfo.releaseNotes.ifBlank {
-                            "A newer release of KomaTL is ready to download and install right inside the app."
-                        },
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-
-                    if (isDownloadingApk) {
-                        val prog = apkDownloadProgress
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.settings_update_downloading),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                if (prog != null && prog.percent >= 0) {
-                                    Text(
-                                        text = "${prog.percent}%",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                            if (prog != null && prog.percent >= 0) {
-                                val animatedPct by animateFloatAsState(
-                                    targetValue = (prog.percent / 100f).coerceIn(0f, 1f),
-                                    animationSpec = spring(stiffness = Spring.StiffnessLow),
-                                    label = "ApkDownloadPct"
-                                )
-                                LinearProgressIndicator(
-                                    progress = { animatedPct },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(7.dp)
-                                        .clip(RoundedCornerShape(4.dp)),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    trackColor = GlassSurface,
-                                    strokeCap = StrokeCap.Round
-                                )
-                            } else {
-                                LinearProgressIndicator(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(7.dp)
-                                        .clip(RoundedCornerShape(4.dp)),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    trackColor = GlassSurface,
-                                    strokeCap = StrokeCap.Round
-                                )
-                            }
-                            if (prog != null && prog.downloadedBytes > 0) {
-                                val dlMb = prog.downloadedBytes / (1024f * 1024f)
-                                val sizeLabel = if (prog.totalBytes > 0) {
-                                    val totMb = prog.totalBytes / (1024f * 1024f)
-                                    String.format(Locale.US, "%.1f MB / %.1f MB", dlMb, totMb)
-                                } else {
-                                    String.format(Locale.US, "%.1f MB downloaded", dlMb)
-                                }
-                                Text(
-                                    text = sizeLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-
-                    if (needsInstallPermission) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                            border = BorderStroke(1.dp, AuroraTeal.copy(alpha = 0.45f))
-                        ) {
-                            Text(
-                                text = stringResource(R.string.settings_update_permission_hint),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(12.dp)
-                            )
-                        }
-                    }
-
-                    updateDialogError?.let { err ->
-                        Text(
-                            text = err,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = CoralError
+        UpdateAvailableDialog(
+            updateInfo = updateInfo,
+            isDownloadingApk = isDownloadingApk,
+            apkDownloadProgress = apkDownloadProgress,
+            downloadedApkFile = downloadedApkFile,
+            needsInstallPermission = needsInstallPermission,
+            updateDialogError = updateDialogError,
+            onStartDownload = {
+                if (isDownloadingApk) return@UpdateAvailableDialog
+                isDownloadingApk = true
+                updateDialogError = null
+                apkDownloadProgress = ApkDownloadProgress(0L, -1L, -1)
+                downloadJob = scope.launch {
+                    when (
+                        val res = updateChecker.downloadApk(
+                            context = context,
+                            updateInfo = updateInfo,
+                            onProgress = { p -> apkDownloadProgress = p }
                         )
-                    }
-                }
-            },
-            confirmButton = {
-                val readyApk = downloadedApkFile
-                when {
-                    isDownloadingApk -> {
-                        Button(
-                            onClick = {},
-                            enabled = false,
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(15.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Downloading…")
+                    ) {
+                        is ApkDownloadResult.Success -> {
+                            isDownloadingApk = false
+                            downloadedApkFile = res.apkFile
+                            triggerApkInstall(res.apkFile)
                         }
-                    }
 
-                    readyApk != null && readyApk.exists() && needsInstallPermission -> {
-                        Button(
-                            onClick = {
-                                unknownSourcesLauncher.launch(
-                                    updateChecker.createUnknownSourcesIntent(context)
-                                )
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("dialog_allow_install_button")
-                        ) {
-                            Text(
-                                text = stringResource(R.string.settings_update_allow_install),
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-
-                    readyApk != null && readyApk.exists() -> {
-                        Button(
-                            onClick = { triggerApkInstall(readyApk) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("dialog_install_update_button")
-                        ) {
-                            Text(
-                                text = stringResource(R.string.settings_update_install_now),
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-
-                    else -> {
-                        Button(
-                            onClick = {
-                                if (isDownloadingApk) return@Button
-                                isDownloadingApk = true
-                                updateDialogError = null
-                                apkDownloadProgress = ApkDownloadProgress(0L, -1L, -1)
-                                downloadJob = scope.launch {
-                                    when (
-                                        val res = updateChecker.downloadApk(
-                                            context = context,
-                                            updateInfo = updateInfo,
-                                            onProgress = { p -> apkDownloadProgress = p }
-                                        )
-                                    ) {
-                                        is ApkDownloadResult.Success -> {
-                                            isDownloadingApk = false
-                                            downloadedApkFile = res.apkFile
-                                            triggerApkInstall(res.apkFile)
-                                        }
-
-                                        is ApkDownloadResult.Error -> {
-                                            isDownloadingApk = false
-                                            updateDialogError = res.message
-                                        }
-                                    }
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("dialog_download_update_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Download,
-                                contentDescription = null,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.settings_update_download),
-                                fontWeight = FontWeight.Bold
-                            )
+                        is ApkDownloadResult.Error -> {
+                            isDownloadingApk = false
+                            updateDialogError = res.message
                         }
                     }
                 }
             },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        downloadJob?.cancel()
-                        downloadJob = null
-                        isDownloadingApk = false
-                        availableUpdate = null
-                    }
-                ) {
-                    Text(
-                        text = if (isDownloadingApk) {
-                            stringResource(R.string.library_cancel)
-                        } else {
-                            stringResource(R.string.settings_update_later)
-                        }
-                    )
-                }
+            onAllowInstallPermission = {
+                unknownSourcesLauncher.launch(
+                    updateChecker.createUnknownSourcesIntent(context)
+                )
+            },
+            onInstallReadyApk = { apkFile -> triggerApkInstall(apkFile) },
+            onDismissOrCancel = {
+                downloadJob?.cancel()
+                downloadJob = null
+                isDownloadingApk = false
+                availableUpdate = null
             }
         )
     }

@@ -210,4 +210,13 @@
     <string name="settings_offline_fallback_title">Enable Offline ML Kit Emergency Fallback</string>
     <string name="settings_offline_fallback_note">Downloads ~30MB JA→EN model once; translates unlimited pages offline if all cloud APIs are busy.</string>
     <string name="queue_engine_not_ready">Translation engine not configured yet</string>
+
+    <!-- App Theme Selector & Redesigned Update Dialog -->
+    <string name="settings_theme_section">App Theme</string>
+    <string name="settings_theme_subtitle">Switch smoothly between curated dark palettes crafted for manga reading.</string>
+    <string name="settings_update_ready_title">Update Ready</string>
+    <string name="settings_update_ready_subtitle">A newer version of KomaTL is ready to install.</string>
+    <string name="settings_update_inplace_badge">In-place • Keeps all data</string>
+    <string name="settings_update_whats_new">WHAT\'S NEW</string>
+    <string name="settings_update_downloading_short">Downloading…</string>
 </resources>

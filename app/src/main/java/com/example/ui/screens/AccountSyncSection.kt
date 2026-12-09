@@ -455,7 +455,7 @@ fun SharedGistSyncCard(
                 enabled = !isSyncing,
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = AuroraSky,
+                    containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary
                 ),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),

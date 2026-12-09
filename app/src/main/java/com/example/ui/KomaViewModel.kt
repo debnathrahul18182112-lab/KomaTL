@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AppSettings
+import com.example.data.AppThemePreset
 import com.example.data.ChapterExporter
 import com.example.data.ChapterRepository
 import com.example.data.ExportFormat
@@ -87,7 +88,9 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
     private val chapterExporter = ChapterExporter(appContext)
     private val sharedGistSync = SharedGistSyncService()
 
-    private val _uiState = MutableStateFlow(KomaUiState())
+    private val _uiState = MutableStateFlow(
+        KomaUiState(settings = settingsRepository.loadSettings())
+    )
     val uiState: StateFlow<KomaUiState> = _uiState.asStateFlow()
 
     private val _events = MutableSharedFlow<KomaUiEvent>(extraBufferCapacity = 16)
@@ -521,6 +524,11 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
     fun setOfflineFallbackEnabled(enabled: Boolean) {
         val updated = settingsRepository.updateOfflineFallback(enabled)
         TranslationQueueManager.clearError()
+        _uiState.update { it.copy(settings = updated) }
+    }
+
+    fun selectThemePreset(preset: AppThemePreset) {
+        val updated = settingsRepository.updateThemePreset(preset)
         _uiState.update { it.copy(settings = updated) }
     }
 

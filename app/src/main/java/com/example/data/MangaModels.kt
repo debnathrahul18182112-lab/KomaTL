@@ -140,10 +140,44 @@ enum class TranslationEngineMode(
     }
 }
 
+enum class AppThemePreset(
+    val id: String,
+    val displayName: String,
+    val tagline: String
+) {
+    CRIMSON_INK(
+        id = "crimson_ink",
+        displayName = "Crimson Ink",
+        tagline = "Editorial dark crimson"
+    ),
+    OBSIDIAN_BLUE(
+        id = "obsidian_blue",
+        displayName = "Obsidian Blue",
+        tagline = "Midnight cobalt glow"
+    ),
+    AMOLED_GHOST(
+        id = "amoled_ghost",
+        displayName = "AMOLED Ghost",
+        tagline = "Pure black monochrome"
+    );
+
+    companion object {
+        fun fromStored(value: String?): AppThemePreset {
+            val trimmed = value?.trim().orEmpty()
+            if (trimmed.isEmpty()) return CRIMSON_INK
+            return entries.firstOrNull {
+                it.name.equals(trimmed, ignoreCase = true) ||
+                    it.id.equals(trimmed, ignoreCase = true)
+            } ?: CRIMSON_INK
+        }
+    }
+}
+
 data class AppSettings(
     val apiKeys: List<ApiKeyEntry> = emptyList(),
     val modelPreset: ModelPreset = ModelPreset.GEMINI_3_5_FLASH_LITE,
     val customModelId: String = "",
+    val themePreset: AppThemePreset = AppThemePreset.CRIMSON_INK,
     val engineMode: TranslationEngineMode = TranslationEngineMode.AUTO_CHAIN,
     val groqApiKey: String = "",
     val openRouterApiKey: String = "",

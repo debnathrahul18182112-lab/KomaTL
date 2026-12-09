@@ -32,6 +32,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_GROQ_API_KEY = "backup_groq_api_key"
         private const val KEY_OPENROUTER_API_KEY = "backup_openrouter_api_key"
         private const val KEY_OFFLINE_FALLBACK = "enable_offline_mlkit_fallback"
+        private const val KEY_APP_THEME = "app_theme_preset"
     }
 
     fun loadSettings(): AppSettings {
@@ -57,6 +58,7 @@ class SettingsRepository(context: Context) {
         val translateSfx = prefs.getBoolean(KEY_TRANSLATE_SFX, true)
         val autoRetry = prefs.getBoolean(KEY_AUTO_RETRY_429, true)
         val engineMode = TranslationEngineMode.fromStored(prefs.getString(KEY_ENGINE_MODE, null))
+        val themePreset = AppThemePreset.fromStored(prefs.getString(KEY_APP_THEME, null))
         val groqApiKey = prefs.getString(KEY_GROQ_API_KEY, "").orEmpty()
         val openRouterApiKey = prefs.getString(KEY_OPENROUTER_API_KEY, "").orEmpty()
         val enableOfflineFallback = prefs.getBoolean(KEY_OFFLINE_FALLBACK, true)
@@ -71,6 +73,7 @@ class SettingsRepository(context: Context) {
             apiKeys = keys,
             modelPreset = preset,
             customModelId = customModel,
+            themePreset = themePreset,
             engineMode = engineMode,
             groqApiKey = groqApiKey,
             openRouterApiKey = openRouterApiKey,
@@ -175,6 +178,11 @@ class SettingsRepository(context: Context) {
 
     fun updateOfflineFallback(enabled: Boolean): AppSettings {
         prefs.edit().putBoolean(KEY_OFFLINE_FALLBACK, enabled).apply()
+        return loadSettings()
+    }
+
+    fun updateThemePreset(preset: AppThemePreset): AppSettings {
+        prefs.edit().putString(KEY_APP_THEME, preset.id).apply()
         return loadSettings()
     }
 

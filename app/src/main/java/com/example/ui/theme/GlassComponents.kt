@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -30,133 +31,108 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * Full-screen luminous midnight backdrop with softly drifting Aurora Teal, Electric Sky,
- * and subtle Sakura Rose ambient orbs so translucent frosted-glass cards visibly glow.
+ * Full-screen themed backdrop using the active KomaThemePalette.
+ * Crimson Ink & Obsidian Blue add subtle atmospheric accent glow over the dark canvas;
+ * AMOLED Ghost keeps pure #000000 OLED black with zero glow bleed.
  */
 @Composable
 fun AuroraGlassBackdrop(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "AuroraDrift")
+    val palette = LocalKomaThemeColors.current
+    val infiniteTransition = rememberInfiniteTransition(label = "ThemeAmbientDrift")
     val drift by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 12_000, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 14_000, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "AuroraOrbDrift"
+        label = "ThemeOrbDrift"
     )
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF071020),
-                        AbyssalBackground,
-                        Color(0xFF050A14)
-                    )
-                )
-            )
+            .background(palette.background)
             .drawBehind {
-                // Top-right luminous Aurora Teal orb
-                val tealCenter = Offset(
-                    x = size.width * (0.86f - 0.10f * drift),
-                    y = size.height * (0.09f + 0.05f * drift)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            AuroraTeal.copy(alpha = 0.24f),
-                            AuroraTeal.copy(alpha = 0.07f),
-                            Color.Transparent
+                if (!palette.isAmoled) {
+                    val topOrbCenter = Offset(
+                        x = size.width * (0.85f - 0.08f * drift),
+                        y = size.height * (0.07f + 0.04f * drift)
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                palette.primary.copy(alpha = 0.13f),
+                                palette.primary.copy(alpha = 0.03f),
+                                Color.Transparent
+                            ),
+                            center = topOrbCenter,
+                            radius = size.width * 0.80f
                         ),
-                        center = tealCenter,
-                        radius = size.width * 0.85f
-                    ),
-                    radius = size.width * 0.85f,
-                    center = tealCenter
-                )
+                        radius = size.width * 0.80f,
+                        center = topOrbCenter
+                    )
 
-                // Mid-left Electric Sky orb
-                val skyCenter = Offset(
-                    x = size.width * (0.10f + 0.08f * drift),
-                    y = size.height * (0.44f - 0.06f * drift)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            AuroraSky.copy(alpha = 0.19f),
-                            AuroraSky.copy(alpha = 0.05f),
-                            Color.Transparent
+                    val midOrbCenter = Offset(
+                        x = size.width * (0.12f + 0.06f * drift),
+                        y = size.height * (0.50f - 0.05f * drift)
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                palette.secondary.copy(alpha = 0.08f),
+                                palette.secondary.copy(alpha = 0.02f),
+                                Color.Transparent
+                            ),
+                            center = midOrbCenter,
+                            radius = size.width * 0.72f
                         ),
-                        center = skyCenter,
-                        radius = size.width * 0.78f
-                    ),
-                    radius = size.width * 0.78f,
-                    center = skyCenter
-                )
-
-                // Bottom-right subtle Sakura Rose ambient glow
-                val roseCenter = Offset(
-                    x = size.width * (0.80f - 0.06f * drift),
-                    y = size.height * (0.86f - 0.04f * drift)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            AuroraRose.copy(alpha = 0.14f),
-                            AuroraRose.copy(alpha = 0.03f),
-                            Color.Transparent
-                        ),
-                        center = roseCenter,
-                        radius = size.width * 0.70f
-                    ),
-                    radius = size.width * 0.70f,
-                    center = roseCenter
-                )
+                        radius = size.width * 0.72f,
+                        center = midOrbCenter
+                    )
+                }
             },
         content = content
     )
 }
 
 /**
- * Translucent frosted glass panel with subtle top sheen and specular gradient border.
+ * Elevated opaque themed card with crisp themed border and whisper-subtle top edge sheen.
  */
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(22.dp),
-    containerColor: Color = GlassSurface,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
     accentBorderColor: Color? = null,
     borderWidth: Dp = 1.dp,
     contentPadding: Dp = 16.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val palette = LocalKomaThemeColors.current
     val borderBrush = if (accentBorderColor != null) {
         Brush.linearGradient(
             colors = listOf(
-                accentBorderColor.copy(alpha = 0.75f),
-                accentBorderColor.copy(alpha = 0.25f)
+                accentBorderColor.copy(alpha = 0.80f),
+                accentBorderColor.copy(alpha = 0.32f)
             )
         )
     } else {
         Brush.linearGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.22f),
-                Color.White.copy(alpha = 0.08f),
-                Color.White.copy(alpha = 0.04f)
+                palette.border,
+                palette.borderSubtle
             )
         )
     }
 
+    val sheenAlpha = if (palette.isAmoled) 0.025f else 0.045f
     val sheenBrush = Brush.verticalGradient(
         colors = listOf(
-            Color.White.copy(alpha = 0.09f),
-            Color.White.copy(alpha = 0.02f),
+            Color.White.copy(alpha = sheenAlpha),
             Color.Transparent
         )
     )
@@ -174,21 +150,23 @@ fun GlassCard(
 }
 
 /**
- * Specular glass border brush for buttons, dialogs, chips, and floating docks.
+ * Themed border brush for buttons, dialogs, chips, and floating docks.
  */
+@Composable
 fun glassBorderBrush(accentColor: Color? = null): Brush {
+    val palette = LocalKomaThemeColors.current
     return if (accentColor != null) {
         Brush.linearGradient(
             colors = listOf(
-                accentColor.copy(alpha = 0.72f),
-                accentColor.copy(alpha = 0.24f)
+                accentColor.copy(alpha = 0.78f),
+                accentColor.copy(alpha = 0.30f)
             )
         )
     } else {
         Brush.linearGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.24f),
-                Color.White.copy(alpha = 0.06f)
+                palette.border,
+                palette.borderSubtle
             )
         )
     }

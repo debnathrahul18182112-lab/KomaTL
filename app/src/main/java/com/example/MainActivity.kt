@@ -14,7 +14,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.example.ui.IncomingChapterRequest
 import com.example.ui.KomaApp
-import com.example.ui.theme.KomaTLTheme
 
 class MainActivity : ComponentActivity() {
 
@@ -32,16 +31,14 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            KomaTLTheme {
-                KomaApp(
-                    incomingRequest = pendingIncomingChapter,
-                    onConsumeIncomingRequest = { consumedId ->
-                        if (pendingIncomingChapter?.id == consumedId) {
-                            pendingIncomingChapter = null
-                        }
+            KomaApp(
+                incomingRequest = pendingIncomingChapter,
+                onConsumeIncomingRequest = { consumedId ->
+                    if (pendingIncomingChapter?.id == consumedId) {
+                        pendingIncomingChapter = null
                     }
-                )
-            }
+                }
+            )
         }
     }
 
