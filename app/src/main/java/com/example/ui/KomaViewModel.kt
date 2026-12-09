@@ -23,6 +23,7 @@ import com.example.data.MangaPageItem
 import com.example.data.ModelPreset
 import com.example.data.SettingsRepository
 import com.example.data.SharedGistSyncService
+import com.example.data.TranslationEngineMode
 import com.example.translation.QueueEngineEvent
 import com.example.translation.QueueEngineState
 import com.example.translation.TranslationQueueManager
@@ -483,6 +484,43 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAutoRetryRateLimit(enabled: Boolean) {
         val updated = settingsRepository.updateAutoRetryRateLimit(enabled)
+        _uiState.update { it.copy(settings = updated) }
+    }
+
+    fun selectEngineMode(mode: TranslationEngineMode) {
+        val updated = settingsRepository.updateEngineMode(mode)
+        TranslationQueueManager.clearError()
+        _uiState.update { it.copy(settings = updated) }
+        viewModelScope.launch {
+            _events.emit(KomaUiEvent.ShowSnackbar("Engine mode: ${mode.title}"))
+        }
+    }
+
+    fun updateGroqApiKey(rawKey: String) {
+        val cleaned = rawKey.trim()
+        val updated = settingsRepository.updateGroqApiKey(cleaned)
+        TranslationQueueManager.clearError()
+        _uiState.update { it.copy(settings = updated) }
+        viewModelScope.launch {
+            val msg = if (cleaned.isEmpty()) "Groq API key cleared" else "Groq API key saved locally"
+            _events.emit(KomaUiEvent.ShowSnackbar(msg))
+        }
+    }
+
+    fun updateOpenRouterApiKey(rawKey: String) {
+        val cleaned = rawKey.trim()
+        val updated = settingsRepository.updateOpenRouterApiKey(cleaned)
+        TranslationQueueManager.clearError()
+        _uiState.update { it.copy(settings = updated) }
+        viewModelScope.launch {
+            val msg = if (cleaned.isEmpty()) "OpenRouter API key cleared" else "OpenRouter API key saved locally"
+            _events.emit(KomaUiEvent.ShowSnackbar(msg))
+        }
+    }
+
+    fun setOfflineFallbackEnabled(enabled: Boolean) {
+        val updated = settingsRepository.updateOfflineFallback(enabled)
+        TranslationQueueManager.clearError()
         _uiState.update { it.copy(settings = updated) }
     }
 

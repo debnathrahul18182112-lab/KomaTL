@@ -194,4 +194,20 @@
     <string name="incoming_chapter_ready_title">Imported &amp; Ready to Translate</string>
     <string name="incoming_chapter_ready_subtitle">\"%1$s\" (%2$d pages) is ready in your library.</string>
     <string name="incoming_chapter_translate_cta">Start English Translation Now</string>
+
+    <!-- Multi-AI Fallback Chain & Backup AI Keys -->
+    <string name="settings_engine_mode_label">Translation Engine Mode</string>
+    <string name="settings_backup_keys_section">Backup AI Keys (Optional)</string>
+    <string name="settings_backup_keys_subtitle">Add free GroqCloud or OpenRouter keys so chapters keep translating automatically if Gemini hits 503 or quota limits.</string>
+    <string name="settings_groq_key_label">Groq API Key (1,000 free/day)</string>
+    <string name="settings_groq_key_hint">gsk_…</string>
+    <string name="settings_groq_link_action">Get free Groq key at console.groq.com/keys</string>
+    <string name="settings_openrouter_key_label">OpenRouter API Key (Free Vision)</string>
+    <string name="settings_openrouter_key_hint">sk-or-…</string>
+    <string name="settings_openrouter_link_action">Get free OpenRouter key at openrouter.ai/keys</string>
+    <string name="settings_save_key_short">Save</string>
+    <string name="settings_key_saved_badge">Saved</string>
+    <string name="settings_offline_fallback_title">Enable Offline ML Kit Emergency Fallback</string>
+    <string name="settings_offline_fallback_note">Downloads ~30MB JA→EN model once; translates unlimited pages offline if all cloud APIs are busy.</string>
+    <string name="queue_engine_not_ready">Translation engine not configured yet</string>
 </resources>

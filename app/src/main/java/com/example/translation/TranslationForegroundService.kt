@@ -274,6 +274,10 @@ class TranslationForegroundService : Service() {
                     state.statusMessage.contains("Retrying", ignoreCase = true) ||
                     state.statusMessage.contains("overloaded", ignoreCase = true) ||
                     state.statusMessage.contains("Falling back", ignoreCase = true) ||
+                    state.statusMessage.contains("Switching", ignoreCase = true) ||
+                    state.statusMessage.contains("GroqCloud", ignoreCase = true) ||
+                    state.statusMessage.contains("OpenRouter", ignoreCase = true) ||
+                    state.statusMessage.contains("offline", ignoreCase = true) ||
                     state.statusMessage.contains("high demand", ignoreCase = true) -> {
                     val detail = state.statusMessage.substringAfter(": ", state.statusMessage)
                     "Page $activePage / $total • $detail"

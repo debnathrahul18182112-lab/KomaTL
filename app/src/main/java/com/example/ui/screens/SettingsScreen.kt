@@ -91,6 +91,7 @@ import com.example.R
 import com.example.data.ApiKeyEntry
 import com.example.data.AppSettings
 import com.example.data.ModelPreset
+import com.example.data.TranslationEngineMode
 import com.example.translation.DiscoveredModel
 import com.example.translation.GeminiMangaTranslator
 import com.example.translation.ModelDiscoveryResult
@@ -134,6 +135,10 @@ fun SettingsScreen(
     onSelectModelPreset: (ModelPreset) -> Unit,
     onSelectFetchedModel: (String) -> Unit,
     onCustomModelChange: (String) -> Unit,
+    onSelectEngineMode: (TranslationEngineMode) -> Unit,
+    onSaveGroqApiKey: (String) -> Unit,
+    onSaveOpenRouterApiKey: (String) -> Unit,
+    onOfflineFallbackChange: (Boolean) -> Unit,
     onTranslateSfxChange: (Boolean) -> Unit,
     onAutoRetryChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
@@ -145,6 +150,7 @@ fun SettingsScreen(
     val translator = remember { GeminiMangaTranslator() }
 
     var showAddKeyDialog by remember { mutableStateOf(false) }
+    var engineMenuExpanded by remember { mutableStateOf(false) }
     var modelMenuExpanded by remember { mutableStateOf(false) }
     var isDetectingModels by remember { mutableStateOf(false) }
     var discoveredModels by remember { mutableStateOf<List<DiscoveredModel>>(emptyList()) }
@@ -402,6 +408,16 @@ fun SettingsScreen(
                 }
             }
 
+            // 1b. Backup AI Keys (GroqCloud, OpenRouter Vision, Offline ML Kit Fallback)
+            item(key = "backup_ai_keys_section") {
+                BackupAiKeysCard(
+                    settings = settings,
+                    onSaveGroqApiKey = onSaveGroqApiKey,
+                    onSaveOpenRouterApiKey = onSaveOpenRouterApiKey,
+                    onOfflineFallbackChange = onOfflineFallbackChange
+                )
+            }
+
             // 2. Translation Preferences
             item(key = "translation_prefs_section") {
                 GlassCard(
@@ -424,6 +440,79 @@ fun SettingsScreen(
                         )
                     }
 
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Translation Engine Mode Selector (5 options)
+                    Text(
+                        text = stringResource(R.string.settings_engine_mode_label),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    ExposedDropdownMenuBox(
+                        expanded = engineMenuExpanded,
+                        onExpandedChange = { engineMenuExpanded = !engineMenuExpanded },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = settings.engineMode.description,
+                            onValueChange = {},
+                            readOnly = true,
+                            singleLine = true,
+                            trailingIcon = {
+                                ExposedDropdownMenuDefaults.TrailingIcon(expanded = engineMenuExpanded)
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = GlassBorderBright,
+                                focusedContainerColor = GlassSurfaceElevated,
+                                unfocusedContainerColor = GlassSurfaceElevated
+                            ),
+                            modifier = Modifier
+                                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                .fillMaxWidth()
+                                .testTag("settings_engine_mode_dropdown")
+                        )
+
+                        ExposedDropdownMenu(
+                            expanded = engineMenuExpanded,
+                            onDismissRequest = { engineMenuExpanded = false },
+                            containerColor = GlassSurfaceHighest
+                        ) {
+                            TranslationEngineMode.entries.forEach { mode ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(
+                                                text = mode.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = if (mode == settings.engineMode) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                }
+                                            )
+                                            Text(
+                                                text = mode.description,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        onSelectEngineMode(mode)
+                                        engineMenuExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+                    HorizontalDivider(color = GlassBorderSubtle)
                     Spacer(modifier = Modifier.height(14.dp))
 
                     Row(

@@ -518,8 +518,7 @@ fun KomaApp(
                                         allChapters = uiState.chapters,
                                         queuedChapters = uiState.queuedChapters,
                                         queueEngine = uiState.queueEngine,
-                                        apiKeyCount = uiState.settings.apiKeys.size,
-                                        activeModelId = uiState.settings.activeModelId,
+                                        settings = uiState.settings,
                                         onToggleQueueChapter = viewModel::toggleQueueChapter,
                                         onMoveQueuedChapter = viewModel::moveQueuedChapter,
                                         onStartOrResumeQueue = {
@@ -550,6 +549,10 @@ fun KomaApp(
                                         onSelectModelPreset = viewModel::selectModelPreset,
                                         onSelectFetchedModel = viewModel::selectFetchedModel,
                                         onCustomModelChange = viewModel::updateCustomModelId,
+                                        onSelectEngineMode = viewModel::selectEngineMode,
+                                        onSaveGroqApiKey = viewModel::updateGroqApiKey,
+                                        onSaveOpenRouterApiKey = viewModel::updateOpenRouterApiKey,
+                                        onOfflineFallbackChange = viewModel::setOfflineFallbackEnabled,
                                         onTranslateSfxChange = viewModel::setTranslateSfx,
                                         onAutoRetryChange = viewModel::setAutoRetryRateLimit
                                     )

@@ -1,7 +1,7 @@
 {
-  "latestVersion": "1.10.1",
-  "latestVersionCode": 12,
-  "releaseNotes": "- Zero-pause HTTP 503/502/504/429 & timeout recovery: automatically rotates across Free-Tier Gemini models (selected model -> gemini-3.5-flash-lite -> gemini-4-hydrogen -> gemini-3.8-flash) and API keys with generous 6-round exponential backoff (5s, 10s, 20s, 30s, 45s) and live countdown status\n- Faster, lighter API payloads (max 1200px, JPEG 78) and polite 2500ms inter-page pacing to prevent Free-Tier bursts and server overload\n- Queue now pauses ONLY on permanent API key auth errors (401/403) or manual Pause/Cancel — never on transient 503 overload",
-  "apkUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.10.1/KomaTL-v1.10.1.apk",
-  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.10.1/KomaTL-v1.10.1.apk"
+  "latestVersion": "1.11.0",
+  "latestVersionCode": 13,
+  "releaseNotes": "- 4-Tier Multi-AI Translation Fallback Chain (Auto Chain): seamlessly falls back across (1) Google Gemini Vision -> (2) GroqCloud Fast OCR + LLM (1,000 free/day) -> (3) OpenRouter Free Vision -> (4) 100% Offline Google ML Kit Japanese-to-English so chapters never stall on HTTP 503 or quota limits\n- New Translation Engine Mode selector in Settings supporting Auto Fallback Chain, Gemini Vision Only, GroqCloud Fast OCR + LLM, OpenRouter Free Vision, and 100% Offline ML Kit (no API key needed)\n- Added Backup AI Keys card in Settings with masked Groq & OpenRouter API key inputs, quick key setup links, and Offline ML Kit emergency fallback toggle",
+  "apkUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.11.0/KomaTL-v1.11.0.apk",
+  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.11.0/KomaTL-v1.11.0.apk"
 }

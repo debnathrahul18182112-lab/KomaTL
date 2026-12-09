@@ -182,7 +182,9 @@ class GeminiMangaTranslator {
         modelId: String = DEFAULT_MODEL_ID,
         translateSfx: Boolean,
         autoRetryRateLimit: Boolean,
-        onStatusUpdate: (status: String, activeKeyIndex: Int) -> Unit
+        onStatusUpdate: (status: String, activeKeyIndex: Int) -> Unit,
+        precomputedOcrBlocks: List<OcrBlock>? = null,
+        maxTransientRounds: Int? = null
     ): PageTranslationResult = withContext(Dispatchers.IO) {
         if (apiKeys.isEmpty()) {
             return@withContext PageTranslationResult.Failure(
@@ -212,8 +214,10 @@ class GeminiMangaTranslator {
         val unsupportedModels = mutableSetOf<String>()
 
         // Stage 1: On-device ML Kit Japanese OCR to anchor exact pixel bounding boxes
-        onStatusUpdate("Scanning Japanese text (OCR)…", currentKeyIdx)
-        val ocrBlocks = ocrDetector.detectBlocks(imageFile)
+        val ocrBlocks = precomputedOcrBlocks ?: run {
+            onStatusUpdate("Scanning Japanese text (OCR)…", currentKeyIdx)
+            ocrDetector.detectBlocks(imageFile)
+        }
         ensureActive()
 
         val base64Image = try {
@@ -227,7 +231,8 @@ class GeminiMangaTranslator {
         }
 
         val requestPayload = buildRequestJson(base64Image, translateSfx, ocrBlocks)
-        val maxRounds = TRANSIENT_BACKOFF_SECONDS.size
+        val maxRounds = (maxTransientRounds ?: TRANSIENT_BACKOFF_SECONDS.size)
+            .coerceIn(0, TRANSIENT_BACKOFF_SECONDS.size)
         var round = 0
         var modelStartIdx = 0
 
@@ -407,7 +412,7 @@ class GeminiMangaTranslator {
         PageTranslationResult.Failure("Translation failed.", isTransientError = true)
     }
 
-    private fun encodeDownscaledJpegBase64(file: File): String {
+    internal fun encodeDownscaledJpegBase64(file: File): String {
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, boundsOpts)
         val rawW = boundsOpts.outWidth.coerceAtLeast(1)
@@ -689,7 +694,7 @@ If the page has no translatable text, return [].
         return parseBubblesJsonArray(candidateText, ocrBlocks)
     }
 
-    private fun parseBubblesJsonArray(
+    internal fun parseBubblesJsonArray(
         modelOutput: String,
         ocrBlocks: List<OcrBlock>
     ): List<TranslatedBubble> {

@@ -97,10 +97,57 @@ enum class ModelPreset(
     }
 }
 
+enum class TranslationEngineMode(
+    val id: String,
+    val title: String,
+    val description: String
+) {
+    AUTO_CHAIN(
+        id = "auto_chain",
+        title = "Auto Fallback Chain",
+        description = "Auto Fallback Chain (Gemini → Groq → OpenRouter → Offline)"
+    ),
+    GEMINI_ONLY(
+        id = "gemini_only",
+        title = "Gemini Vision Only",
+        description = "Gemini Vision Only"
+    ),
+    GROQ_OCR(
+        id = "groq_ocr",
+        title = "GroqCloud Fast OCR + LLM",
+        description = "GroqCloud Fast OCR + LLM (1,000/day Free)"
+    ),
+    OPENROUTER_VISION(
+        id = "openrouter_vision",
+        title = "OpenRouter Free Vision",
+        description = "OpenRouter Free Vision"
+    ),
+    OFFLINE_MLKIT(
+        id = "offline_mlkit",
+        title = "100% Offline ML Kit",
+        description = "100% Offline ML Kit (Unlimited, No API Key)"
+    );
+
+    companion object {
+        fun fromStored(value: String?): TranslationEngineMode {
+            val trimmed = value?.trim().orEmpty()
+            if (trimmed.isEmpty()) return AUTO_CHAIN
+            return entries.firstOrNull {
+                it.name.equals(trimmed, ignoreCase = true) ||
+                    it.id.equals(trimmed, ignoreCase = true)
+            } ?: AUTO_CHAIN
+        }
+    }
+}
+
 data class AppSettings(
     val apiKeys: List<ApiKeyEntry> = emptyList(),
     val modelPreset: ModelPreset = ModelPreset.GEMINI_3_5_FLASH_LITE,
     val customModelId: String = "",
+    val engineMode: TranslationEngineMode = TranslationEngineMode.AUTO_CHAIN,
+    val groqApiKey: String = "",
+    val openRouterApiKey: String = "",
+    val enableOfflineFallback: Boolean = true,
     val translateSfx: Boolean = true,
     val autoRetryRateLimit: Boolean = true,
     val signedInEmail: String = "",
@@ -115,6 +162,59 @@ data class AppSettings(
             customModelId.trim().ifEmpty { ModelPreset.DEFAULT_MODEL_ID }
         } else {
             modelPreset.modelId
+        }
+
+    val hasGeminiKey: Boolean
+        get() = apiKeys.isNotEmpty()
+
+    val hasGroqKey: Boolean
+        get() = groqApiKey.isNotBlank()
+
+    val hasOpenRouterKey: Boolean
+        get() = openRouterApiKey.isNotBlank()
+
+    val canTranslateNow: Boolean
+        get() = when (engineMode) {
+            TranslationEngineMode.AUTO_CHAIN ->
+                hasGeminiKey || hasGroqKey || hasOpenRouterKey || enableOfflineFallback
+            TranslationEngineMode.GEMINI_ONLY -> hasGeminiKey
+            TranslationEngineMode.GROQ_OCR -> hasGroqKey
+            TranslationEngineMode.OPENROUTER_VISION -> hasOpenRouterKey
+            TranslationEngineMode.OFFLINE_MLKIT -> true
+        }
+
+    val missingEngineRequirementMessage: String
+        get() = when (engineMode) {
+            TranslationEngineMode.GEMINI_ONLY ->
+                "Add a Gemini API key in Settings, or switch Translation Engine Mode."
+            TranslationEngineMode.GROQ_OCR ->
+                "Add a free Groq API key (gsk_...) in Settings to use GroqCloud Fast OCR + LLM."
+            TranslationEngineMode.OPENROUTER_VISION ->
+                "Add a free OpenRouter API key (sk-or-...) in Settings to use OpenRouter Vision."
+            TranslationEngineMode.AUTO_CHAIN ->
+                "Add a Gemini, Groq, or OpenRouter API key in Settings — or enable Offline ML Kit fallback."
+            TranslationEngineMode.OFFLINE_MLKIT -> ""
+        }
+
+    val activeEngineHeaderSummary: String
+        get() = when (engineMode) {
+            TranslationEngineMode.AUTO_CHAIN -> {
+                val tiers = buildList {
+                    if (hasGeminiKey) add("Gemini ($activeModelId)")
+                    if (hasGroqKey) add("Groq")
+                    if (hasOpenRouterKey) add("OpenRouter")
+                    if (enableOfflineFallback) add("Offline ML Kit")
+                }
+                if (tiers.isEmpty()) {
+                    "Auto Chain • No engine enabled"
+                } else {
+                    "Auto Chain: ${tiers.joinToString(" → ")}"
+                }
+            }
+            TranslationEngineMode.GEMINI_ONLY -> "Gemini Vision • $activeModelId"
+            TranslationEngineMode.GROQ_OCR -> "GroqCloud OCR + LLM (1,000/day Free)"
+            TranslationEngineMode.OPENROUTER_VISION -> "OpenRouter Free Vision"
+            TranslationEngineMode.OFFLINE_MLKIT -> "100% Offline ML Kit (JA → EN)"
         }
 
     val isGoogleSignedIn: Boolean

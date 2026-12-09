@@ -66,7 +66,9 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
+import com.example.data.AppSettings
 import com.example.data.MangaChapter
+import com.example.data.TranslationEngineMode
 import com.example.translation.QueueEngineState
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberWarning
@@ -87,8 +89,7 @@ fun QueueScreen(
     allChapters: List<MangaChapter>,
     queuedChapters: List<MangaChapter>,
     queueEngine: QueueEngineState,
-    apiKeyCount: Int,
-    activeModelId: String,
+    settings: AppSettings,
     onToggleQueueChapter: (MangaChapter) -> Unit,
     onMoveQueuedChapter: (String, Int) -> Unit,
     onStartOrResumeQueue: () -> Unit,
@@ -121,7 +122,7 @@ fun QueueScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Model: $activeModelId • English (Natural Manga Style)",
+                        text = "${settings.activeEngineHeaderSummary} • English",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -129,8 +130,8 @@ fun QueueScreen(
             }
 
             item(key = "api_key_banner") {
-                ApiKeyStatusBanner(
-                    apiKeyCount = apiKeyCount,
+                EngineStatusBanner(
+                    settings = settings,
                     onConfigureClick = onNavigateToSettings
                 )
             }
@@ -173,7 +174,7 @@ fun QueueScreen(
                     LiveTranslationControlCard(
                         queueEngine = queueEngine,
                         hasQueuedChapters = queuedChapters.isNotEmpty(),
-                        apiKeyCount = apiKeyCount,
+                        canTranslateNow = settings.canTranslateNow,
                         onStartOrResume = onStartOrResumeQueue,
                         onPause = onPauseQueue,
                         onCancel = onCancelTranslation
@@ -313,7 +314,7 @@ fun QueueScreen(
 private fun LiveTranslationControlCard(
     queueEngine: QueueEngineState,
     hasQueuedChapters: Boolean,
-    apiKeyCount: Int,
+    canTranslateNow: Boolean,
     onStartOrResume: () -> Unit,
     onPause: () -> Unit,
     onCancel: () -> Unit
@@ -475,7 +476,7 @@ private fun LiveTranslationControlCard(
                 } else {
                     Button(
                         onClick = onStartOrResume,
-                        enabled = hasQueuedChapters && apiKeyCount > 0,
+                        enabled = hasQueuedChapters && canTranslateNow,
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
@@ -518,13 +519,46 @@ private fun LiveTranslationControlCard(
 }
 
 @Composable
-private fun ApiKeyStatusBanner(
-    apiKeyCount: Int,
+private fun EngineStatusBanner(
+    settings: AppSettings,
     onConfigureClick: () -> Unit
 ) {
-    val hasKeys = apiKeyCount > 0
-    val containerColor = if (hasKeys) EmeraldContainer else AmberContainer
-    val accentColor = if (hasKeys) EmeraldSuccess else AmberWarning
+    val isReady = settings.canTranslateNow
+    val containerColor = if (isReady) EmeraldContainer else AmberContainer
+    val accentColor = if (isReady) EmeraldSuccess else AmberWarning
+
+    val titleText = when {
+        !isReady -> stringResource(R.string.queue_engine_not_ready)
+        settings.engineMode == TranslationEngineMode.OFFLINE_MLKIT ->
+            "100% Offline ML Kit Ready • Unlimited"
+        settings.engineMode == TranslationEngineMode.GROQ_OCR ->
+            "GroqCloud Fast OCR + LLM Ready"
+        settings.engineMode == TranslationEngineMode.OPENROUTER_VISION ->
+            "OpenRouter Free Vision Ready"
+        settings.engineMode == TranslationEngineMode.GEMINI_ONLY -> {
+            when (settings.apiKeys.size) {
+                1 -> stringResource(R.string.queue_banner_ready_single)
+                else -> stringResource(R.string.queue_banner_ready_plural, settings.apiKeys.size)
+            }
+        }
+        else -> {
+            val activeTiers = buildList {
+                if (settings.hasGeminiKey) add("${settings.apiKeys.size} Gemini")
+                if (settings.hasGroqKey) add("Groq")
+                if (settings.hasOpenRouterKey) add("OpenRouter")
+                if (settings.enableOfflineFallback) add("Offline ML Kit")
+            }
+            "Auto Chain Ready • ${activeTiers.joinToString(" → ")}"
+        }
+    }
+
+    val subtitleText = when {
+        !isReady -> settings.missingEngineRequirementMessage
+        settings.engineMode == TranslationEngineMode.AUTO_CHAIN && !settings.hasGeminiKey &&
+            !settings.hasGroqKey && !settings.hasOpenRouterKey && settings.enableOfflineFallback ->
+            "No cloud keys set — translating offline via ML Kit (add Gemini/Groq/OpenRouter keys in Settings for cloud AI)."
+        else -> null
+    }
 
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -547,7 +581,7 @@ private fun ApiKeyStatusBanner(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = if (hasKeys) Icons.Default.Key else Icons.Default.WarningAmber,
+                        imageVector = if (isReady) Icons.Default.Key else Icons.Default.WarningAmber,
                         contentDescription = null,
                         tint = accentColor,
                         modifier = Modifier.size(22.dp)
@@ -559,18 +593,14 @@ private fun ApiKeyStatusBanner(
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = when (apiKeyCount) {
-                        0 -> stringResource(R.string.queue_banner_missing)
-                        1 -> stringResource(R.string.queue_banner_ready_single)
-                        else -> stringResource(R.string.queue_banner_ready_plural, apiKeyCount)
-                    },
+                    text = titleText,
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                if (!hasKeys) {
+                if (!subtitleText.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = stringResource(R.string.queue_banner_missing_sub),
+                        text = subtitleText,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

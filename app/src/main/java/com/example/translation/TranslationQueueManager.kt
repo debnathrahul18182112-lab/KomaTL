@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.data.ChapterRepository
 import com.example.data.MangaChapter
 import com.example.data.SettingsRepository
+import com.example.data.TranslationEngineMode
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,10 +50,11 @@ sealed interface QueueEngineEvent {
 object TranslationQueueManager {
 
     private const val PAGE_COOLDOWN_MS = 2_500L
+    private const val OFFLINE_COOLDOWN_MS = 350L
     private const val TRANSIENT_QUEUE_RETRY_SECONDS = 30
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val translator = GeminiMangaTranslator()
+    private val orchestrator = TranslationOrchestrator()
 
     private val _state = MutableStateFlow(QueueEngineState())
     val state: StateFlow<QueueEngineState> = _state.asStateFlow()
@@ -69,18 +71,17 @@ object TranslationQueueManager {
         if (activeJob?.isActive == true) return
 
         val settings = SettingsRepository(appContext).loadSettings()
-        if (settings.apiKeys.isEmpty()) {
+        if (!settings.canTranslateNow) {
+            val missingMsg = settings.missingEngineRequirementMessage
             _state.update {
                 it.copy(
                     isRunning = false,
                     isPaused = false,
-                    lastError = "No Gemini API key configured. Add a key in Settings to translate.",
+                    lastError = missingMsg,
                     isMissingApiKey = true
                 )
             }
-            _events.tryEmit(
-                QueueEngineEvent.Message("Add a Gemini API key in Settings to start translating")
-            )
+            _events.tryEmit(QueueEngineEvent.Message(missingMsg))
             return
         }
 
@@ -91,6 +92,7 @@ object TranslationQueueManager {
                 lastError = null,
                 isMissingApiKey = false,
                 totalKeys = settings.apiKeys.size,
+                activeKeyIndex = if (settings.apiKeys.isNotEmpty()) (nextKeyPointer % settings.apiKeys.size) + 1 else 0,
                 statusMessage = "Starting translation queue…"
             )
         }
@@ -110,16 +112,15 @@ object TranslationQueueManager {
             _events.tryEmit(QueueEngineEvent.ChapterProgressChanged)
 
             val settings = SettingsRepository(appContext).loadSettings()
-            if (settings.apiKeys.isEmpty()) {
+            if (!settings.canTranslateNow) {
+                val missingMsg = settings.missingEngineRequirementMessage
                 _state.update {
                     it.copy(
-                        lastError = "Chapter queued, but no Gemini API key is configured yet.",
+                        lastError = "Chapter queued, but no translation engine is ready yet.",
                         isMissingApiKey = true
                     )
                 }
-                _events.tryEmit(
-                    QueueEngineEvent.Message("Chapter queued — add a Gemini API key in Settings to translate")
-                )
+                _events.tryEmit(QueueEngineEvent.Message("Chapter queued — $missingMsg"))
             } else if (activeJob?.isActive != true) {
                 startOrResume(appContext)
             } else {
@@ -179,8 +180,8 @@ object TranslationQueueManager {
 
         singlePageJob = scope.launch {
             val settings = SettingsRepository(appContext).loadSettings()
-            if (settings.apiKeys.isEmpty()) {
-                onComplete(false, "Add a Gemini API key in Settings first")
+            if (!settings.canTranslateNow) {
+                onComplete(false, settings.missingEngineRequirementMessage)
                 return@launch
             }
 
@@ -201,17 +202,14 @@ object TranslationQueueManager {
             }
 
             try {
-                val result = translator.translatePage(
+                val result = orchestrator.translatePage(
                     imageFile = targetPage.originalFile,
-                    apiKeys = settings.apiKeys,
-                    startingKeyIndex = nextKeyPointer,
-                    modelId = settings.activeModelId,
-                    translateSfx = settings.translateSfx,
-                    autoRetryRateLimit = settings.autoRetryRateLimit,
+                    settings = settings,
+                    startingGeminiKeyIndex = nextKeyPointer,
                     onStatusUpdate = { status, keyIdx ->
                         _state.update {
                             it.copy(
-                                activeKeyIndex = keyIdx + 1,
+                                activeKeyIndex = if (settings.apiKeys.isNotEmpty()) keyIdx + 1 else 0,
                                 statusMessage = status
                             )
                         }
@@ -220,7 +218,9 @@ object TranslationQueueManager {
 
                 when (result) {
                     is PageTranslationResult.Success -> {
-                        nextKeyPointer = result.usedKeyIndex
+                        if (settings.apiKeys.isNotEmpty()) {
+                            nextKeyPointer = result.usedKeyIndex
+                        }
                         renderer.renderAndSave(
                             originalFile = targetPage.originalFile,
                             outputFile = targetPage.translatedFile,
@@ -330,44 +330,43 @@ object TranslationQueueManager {
                     while (true) {
                         currentCoroutineContext().ensureActive()
 
-                        // Reload latest settings on every attempt so key additions / model edits apply live
+                        // Reload latest settings on every attempt so key additions / engine changes apply live
                         val activeSettings = settingsRepo.loadSettings()
-                        if (activeSettings.apiKeys.isEmpty()) {
+                        if (!activeSettings.canTranslateNow) {
                             _state.update {
                                 it.copy(
                                     isRunning = false,
                                     isPaused = true,
-                                    totalKeys = 0,
-                                    lastError = "No Gemini API keys available. Add a key in Settings to resume.",
+                                    totalKeys = activeSettings.apiKeys.size,
+                                    activeKeyIndex = 0,
+                                    lastError = activeSettings.missingEngineRequirementMessage,
                                     isMissingApiKey = true
                                 )
                             }
                             return
                         }
 
+                        val keyCount = activeSettings.apiKeys.size
                         _state.update {
                             it.copy(
                                 currentPage = translatedSoFar,
                                 totalPages = totalPages,
-                                totalKeys = activeSettings.apiKeys.size,
-                                activeKeyIndex = (nextKeyPointer % activeSettings.apiKeys.size) + 1,
+                                totalKeys = keyCount,
+                                activeKeyIndex = if (keyCount > 0) (nextKeyPointer % keyCount) + 1 else 0,
                                 lastError = null,
                                 statusMessage = "Translating page $displayPageNumber of $totalPages…"
                             )
                         }
 
-                        val result = translator.translatePage(
+                        val result = orchestrator.translatePage(
                             imageFile = page.originalFile,
-                            apiKeys = activeSettings.apiKeys,
-                            startingKeyIndex = nextKeyPointer,
-                            modelId = activeSettings.activeModelId,
-                            translateSfx = activeSettings.translateSfx,
-                            autoRetryRateLimit = activeSettings.autoRetryRateLimit,
+                            settings = activeSettings,
+                            startingGeminiKeyIndex = nextKeyPointer,
                             onStatusUpdate = { status, keyIdx ->
                                 _state.update {
                                     it.copy(
-                                        activeKeyIndex = keyIdx + 1,
-                                        totalKeys = activeSettings.apiKeys.size,
+                                        activeKeyIndex = if (keyCount > 0) keyIdx + 1 else 0,
+                                        totalKeys = keyCount,
                                         statusMessage = "Page $displayPageNumber/$totalPages: $status"
                                     )
                                 }
@@ -377,11 +376,13 @@ object TranslationQueueManager {
                         when (result) {
                             is PageTranslationResult.Success -> {
                                 currentCoroutineContext().ensureActive()
-                                nextKeyPointer = result.usedKeyIndex
+                                if (keyCount > 0) {
+                                    nextKeyPointer = result.usedKeyIndex
+                                }
 
                                 _state.update {
                                     it.copy(
-                                        activeKeyIndex = result.usedKeyIndex + 1,
+                                        activeKeyIndex = if (keyCount > 0) result.usedKeyIndex + 1 else 0,
                                         statusMessage = "Typesetting page $displayPageNumber of $totalPages…"
                                     )
                                 }
@@ -402,11 +403,15 @@ object TranslationQueueManager {
                                 }
                                 _events.tryEmit(QueueEngineEvent.ChapterProgressChanged)
 
-                                // Polite 2500ms inter-page pacing delay so rapid bursts don't trigger
-                                // HTTP 503/429 on Free-Tier keys and thermal/RAM load stays low.
+                                // Polite inter-page pacing delay (fast in pure offline mode, 2500ms for cloud APIs)
                                 if (translatedSoFar < totalPages) {
                                     currentCoroutineContext().ensureActive()
-                                    delay(PAGE_COOLDOWN_MS)
+                                    val cooldownMs = if (activeSettings.engineMode == TranslationEngineMode.OFFLINE_MLKIT) {
+                                        OFFLINE_COOLDOWN_MS
+                                    } else {
+                                        PAGE_COOLDOWN_MS
+                                    }
+                                    delay(cooldownMs)
                                     currentCoroutineContext().ensureActive()
                                 }
                                 break
