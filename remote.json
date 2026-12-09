@@ -1,7 +1,7 @@
 {
-  "latestVersion": "1.10.0",
-  "latestVersionCode": 11,
-  "releaseNotes": "- Android 14-16 & HyperOS/MIUI-safe Foreground Service (dataSync): keeps long manga translations running cleanly in the background with a silent \"Manga Translation Progress\" notification (\"Translating: <Chapter>\", \"Page X / Y\", progress bar, Pause action), explicit ForegroundServiceStartNotAllowedException protection, Android 15+ onTimeout safeguard, and automatic stopForeground/stopSelf cleanup\n- Sequential 1-page-at-a-time processing with a gentle 1200ms thermal/memory cool-down between pages and strict finally-block Bitmap recycling across OCR, API encoding, and bubble rendering\n- Resilient HTTP 503/500 Overloaded recovery: exponential backoff retries (5s, 10s, 20s, 30s) with automatic fallback to gemini-3.5-flash-lite after 2 overloaded retries",
-  "apkUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.10.0/KomaTL-v1.10.0.apk",
-  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.10.0/KomaTL-v1.10.0.apk"
+  "latestVersion": "1.10.1",
+  "latestVersionCode": 12,
+  "releaseNotes": "- Zero-pause HTTP 503/502/504/429 & timeout recovery: automatically rotates across Free-Tier Gemini models (selected model -> gemini-3.5-flash-lite -> gemini-4-hydrogen -> gemini-3.8-flash) and API keys with generous 6-round exponential backoff (5s, 10s, 20s, 30s, 45s) and live countdown status\n- Faster, lighter API payloads (max 1200px, JPEG 78) and polite 2500ms inter-page pacing to prevent Free-Tier bursts and server overload\n- Queue now pauses ONLY on permanent API key auth errors (401/403) or manual Pause/Cancel — never on transient 503 overload",
+  "apkUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.10.1/KomaTL-v1.10.1.apk",
+  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v1.10.1/KomaTL-v1.10.1.apk"
 }

@@ -48,7 +48,8 @@ sealed interface QueueEngineEvent {
  */
 object TranslationQueueManager {
 
-    private const val PAGE_COOLDOWN_MS = 1_200L
+    private const val PAGE_COOLDOWN_MS = 2_500L
+    private const val TRANSIENT_QUEUE_RETRY_SECONDS = 30
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val translator = GeminiMangaTranslator()
@@ -322,99 +323,123 @@ object TranslationQueueManager {
                         continue
                     }
 
-                    // Reload latest settings on every page so key additions / model edits apply live
-                    val settings = settingsRepo.loadSettings()
-                    if (settings.apiKeys.isEmpty()) {
-                        _state.update {
-                            it.copy(
-                                isRunning = false,
-                                isPaused = true,
-                                totalKeys = 0,
-                                lastError = "No Gemini API keys available. Add a key in Settings to resume.",
-                                isMissingApiKey = true
-                            )
-                        }
-                        return
-                    }
-
                     val displayPageNumber = page.pageIndex + 1
-                    _state.update {
-                        it.copy(
-                            currentPage = translatedSoFar,
-                            totalPages = totalPages,
-                            totalKeys = settings.apiKeys.size,
-                            activeKeyIndex = (nextKeyPointer % settings.apiKeys.size) + 1,
-                            statusMessage = "Translating page $displayPageNumber of $totalPages…"
-                        )
-                    }
 
-                    val result = translator.translatePage(
-                        imageFile = page.originalFile,
-                        apiKeys = settings.apiKeys,
-                        startingKeyIndex = nextKeyPointer,
-                        modelId = settings.activeModelId,
-                        translateSfx = settings.translateSfx,
-                        autoRetryRateLimit = settings.autoRetryRateLimit,
-                        onStatusUpdate = { status, keyIdx ->
-                            _state.update {
-                                it.copy(
-                                    activeKeyIndex = keyIdx + 1,
-                                    totalKeys = settings.apiKeys.size,
-                                    statusMessage = "Page $displayPageNumber/$totalPages: $status"
-                                )
-                            }
-                        }
-                    )
+                    // Retry this page seamlessly if transient server overload (503/502/504/429)
+                    // or a network timeout occurs — NEVER pause the queue for transient errors!
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
 
-                    when (result) {
-                        is PageTranslationResult.Success -> {
-                            currentCoroutineContext().ensureActive()
-                            nextKeyPointer = result.usedKeyIndex
-
-                            _state.update {
-                                it.copy(
-                                    activeKeyIndex = result.usedKeyIndex + 1,
-                                    statusMessage = "Typesetting page $displayPageNumber of $totalPages…"
-                                )
-                            }
-
-                            renderer.renderAndSave(
-                                originalFile = page.originalFile,
-                                outputFile = page.translatedFile,
-                                bubbles = result.bubbles
-                            )
-
-                            translatedSoFar++
-                            repo.updateTranslatedCount(chapter.id, translatedSoFar)
-                            _state.update {
-                                it.copy(
-                                    currentPage = translatedSoFar,
-                                    revision = it.revision + 1L
-                                )
-                            }
-                            _events.tryEmit(QueueEngineEvent.ChapterProgressChanged)
-
-                            // Gentle 1200ms cool-down between sequential pages so CPU/RAM and
-                            // thermal load stay low on long 100+ page chapters.
-                            if (translatedSoFar < totalPages) {
-                                currentCoroutineContext().ensureActive()
-                                delay(PAGE_COOLDOWN_MS)
-                                currentCoroutineContext().ensureActive()
-                            }
-                        }
-
-                        is PageTranslationResult.Failure -> {
+                        // Reload latest settings on every attempt so key additions / model edits apply live
+                        val activeSettings = settingsRepo.loadSettings()
+                        if (activeSettings.apiKeys.isEmpty()) {
                             _state.update {
                                 it.copy(
                                     isRunning = false,
                                     isPaused = true,
-                                    lastError = result.message,
-                                    isMissingApiKey = result.isMissingKey,
-                                    statusMessage = "Paused on page $displayPageNumber due to an error"
+                                    totalKeys = 0,
+                                    lastError = "No Gemini API keys available. Add a key in Settings to resume.",
+                                    isMissingApiKey = true
                                 )
                             }
-                            _events.tryEmit(QueueEngineEvent.Message(result.message))
                             return
+                        }
+
+                        _state.update {
+                            it.copy(
+                                currentPage = translatedSoFar,
+                                totalPages = totalPages,
+                                totalKeys = activeSettings.apiKeys.size,
+                                activeKeyIndex = (nextKeyPointer % activeSettings.apiKeys.size) + 1,
+                                lastError = null,
+                                statusMessage = "Translating page $displayPageNumber of $totalPages…"
+                            )
+                        }
+
+                        val result = translator.translatePage(
+                            imageFile = page.originalFile,
+                            apiKeys = activeSettings.apiKeys,
+                            startingKeyIndex = nextKeyPointer,
+                            modelId = activeSettings.activeModelId,
+                            translateSfx = activeSettings.translateSfx,
+                            autoRetryRateLimit = activeSettings.autoRetryRateLimit,
+                            onStatusUpdate = { status, keyIdx ->
+                                _state.update {
+                                    it.copy(
+                                        activeKeyIndex = keyIdx + 1,
+                                        totalKeys = activeSettings.apiKeys.size,
+                                        statusMessage = "Page $displayPageNumber/$totalPages: $status"
+                                    )
+                                }
+                            }
+                        )
+
+                        when (result) {
+                            is PageTranslationResult.Success -> {
+                                currentCoroutineContext().ensureActive()
+                                nextKeyPointer = result.usedKeyIndex
+
+                                _state.update {
+                                    it.copy(
+                                        activeKeyIndex = result.usedKeyIndex + 1,
+                                        statusMessage = "Typesetting page $displayPageNumber of $totalPages…"
+                                    )
+                                }
+
+                                renderer.renderAndSave(
+                                    originalFile = page.originalFile,
+                                    outputFile = page.translatedFile,
+                                    bubbles = result.bubbles
+                                )
+
+                                translatedSoFar++
+                                repo.updateTranslatedCount(chapter.id, translatedSoFar)
+                                _state.update {
+                                    it.copy(
+                                        currentPage = translatedSoFar,
+                                        revision = it.revision + 1L
+                                    )
+                                }
+                                _events.tryEmit(QueueEngineEvent.ChapterProgressChanged)
+
+                                // Polite 2500ms inter-page pacing delay so rapid bursts don't trigger
+                                // HTTP 503/429 on Free-Tier keys and thermal/RAM load stays low.
+                                if (translatedSoFar < totalPages) {
+                                    currentCoroutineContext().ensureActive()
+                                    delay(PAGE_COOLDOWN_MS)
+                                    currentCoroutineContext().ensureActive()
+                                }
+                                break
+                            }
+
+                            is PageTranslationResult.Failure -> {
+                                // Only pause the queue on permanent auth errors (401/403 invalid key)
+                                // or missing API keys — NEVER pause on transient 503/429/network overload!
+                                if (result.isPermanentAuthError || result.isMissingKey) {
+                                    _state.update {
+                                        it.copy(
+                                            isRunning = false,
+                                            isPaused = true,
+                                            lastError = result.message,
+                                            isMissingApiKey = result.isMissingKey,
+                                            statusMessage = "Paused on page $displayPageNumber due to API key error"
+                                        )
+                                    }
+                                    _events.tryEmit(QueueEngineEvent.Message(result.message))
+                                    return
+                                }
+
+                                nextKeyPointer = (nextKeyPointer + 1) % activeSettings.apiKeys.size.coerceAtLeast(1)
+                                for (remaining in TRANSIENT_QUEUE_RETRY_SECONDS downTo 1) {
+                                    currentCoroutineContext().ensureActive()
+                                    _state.update {
+                                        it.copy(
+                                            statusMessage = "Page $displayPageNumber/$totalPages: Server busy — retrying in ${remaining}s…"
+                                        )
+                                    }
+                                    delay(1_000L)
+                                }
+                            }
                         }
                     }
                 }

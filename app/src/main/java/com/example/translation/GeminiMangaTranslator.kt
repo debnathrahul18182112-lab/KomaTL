@@ -7,9 +7,11 @@ import com.example.data.ApiKeyEntry
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.URLEncoder
 import kotlin.coroutines.cancellation.CancellationException
@@ -61,29 +63,33 @@ sealed interface PageTranslationResult {
 
     data class Failure(
         val message: String,
-        val isMissingKey: Boolean = false
+        val isMissingKey: Boolean = false,
+        val isPermanentAuthError: Boolean = false,
+        val isTransientError: Boolean = false
     ) : PageTranslationResult
 }
 
 /**
  * Hybrid On-Device Japanese OCR + Gemini Vision REST translator using standard HttpURLConnection
- * and org.json. Runs ML Kit Japanese OCR first to anchor exact glyph pixel boxes, sends the manga
- * page + numbered OCR blocks to Gemini for contextual translation and box_2d refinement, and
- * supports AQ.* and AIza* Google AI Studio keys, live model discovery, anime-safe BLOCK_NONE
- * safety settings, thinking-part filtering, 503 high-demand auto-fallback, and 429 key rotation.
+ * and org.json. Runs ML Kit Japanese OCR first to anchor exact glyph pixel boxes, sends a fast,
+ * lightweight manga page (max 1200px, JPEG 78) + numbered OCR blocks to Gemini, and automatically
+ * rotates across API keys and Free-Tier models (gemini-3.5-flash-lite, gemini-4-hydrogen,
+ * gemini-3.8-flash) with generous exponential backoff on HTTP 503/502/504/429 or timeouts.
  */
 class GeminiMangaTranslator {
 
     companion object {
         const val DEFAULT_MODEL_ID = "gemini-3.5-flash-lite"
-        private const val FALLBACK_MODEL_ID = "gemini-3.5-flash-lite"
-        private const val MAX_API_IMAGE_DIM = 1800
-        private const val API_JPEG_QUALITY = 86
+        private val FREE_TIER_FALLBACK_MODELS = listOf(
+            "gemini-3.5-flash-lite",
+            "gemini-4-hydrogen",
+            "gemini-3.8-flash"
+        )
+        private const val MAX_API_IMAGE_DIM = 1200
+        private const val API_JPEG_QUALITY = 78
         private const val CONNECT_TIMEOUT_MS = 25_000
         private const val READ_TIMEOUT_MS = 90_000
-        private val BACKOFF_SECONDS = intArrayOf(5, 10, 20, 30, 30)
-        private val OVERLOAD_BACKOFF_SECONDS = intArrayOf(5, 10, 20, 30)
-        private const val OVERLOAD_FALLBACK_AFTER_RETRIES = 2
+        private val TRANSIENT_BACKOFF_SECONDS = intArrayOf(5, 10, 20, 30, 45, 45)
     }
 
     private val ocrDetector = JapaneseOcrDetector()
@@ -193,8 +199,17 @@ class GeminiMangaTranslator {
         var currentKeyIdx = startingKeyIndex.floorMod(totalKeys)
 
         val requestedModelId = modelId.trim().ifEmpty { DEFAULT_MODEL_ID }
-        var activeModelId = requestedModelId
-        var hasFallenBackToLite = activeModelId.equals(FALLBACK_MODEL_ID, ignoreCase = true)
+        // Smart Free-Tier model rotation: start with user's selected model, then cycle cleanly
+        // through gemini-3.5-flash-lite, gemini-4-hydrogen, and gemini-3.8-flash (distinct, in order)
+        val modelRotation = buildList {
+            add(requestedModelId)
+            for (candidate in FREE_TIER_FALLBACK_MODELS) {
+                if (none { it.equals(candidate, ignoreCase = true) }) {
+                    add(candidate)
+                }
+            }
+        }
+        val unsupportedModels = mutableSetOf<String>()
 
         // Stage 1: On-device ML Kit Japanese OCR to anchor exact pixel bounding boxes
         onStatusUpdate("Scanning Japanese text (OCR)…", currentKeyIdx)
@@ -212,188 +227,184 @@ class GeminiMangaTranslator {
         }
 
         val requestPayload = buildRequestJson(base64Image, translateSfx, ocrBlocks)
-        var retryRound = 0
-        var overloadRound = 0
+        val maxRounds = TRANSIENT_BACKOFF_SECONDS.size
+        var round = 0
+        var modelStartIdx = 0
 
         while (true) {
             ensureActive()
 
-            var allKeysRateLimited = true
-            var sawServerOverload = false
-            var lastOverloadCode = 503
-            var triggerLiteFallback = false
-            var fallbackKeyIdx = currentKeyIdx
+            val activeModels = modelRotation.filterNot { it in unsupportedModels }
+            if (activeModels.isEmpty()) {
+                return@withContext PageTranslationResult.Failure(
+                    message = "No compatible Gemini models are enabled on your API key. Open Settings and tap \"Detect Models\".",
+                    isPermanentAuthError = true
+                )
+            }
+
+            var sawTransientError = false
+            var sawAuthError = false
+            var lastTransientCode = 503
+            var lastTransientLabel = "Server busy (503)"
             var lastErrorMessage = "Translation request failed."
+            var hadNonAuthResult = false
 
-            for (attemptOffset in 0 until totalKeys) {
+            // Rotate across every available Free-Tier model within the round before backing off
+            for (modelOffset in activeModels.indices) {
                 ensureActive()
-                val keyIdx = (currentKeyIdx + attemptOffset) % totalKeys
-                val apiKey = apiKeys[keyIdx].key.trim()
-                if (apiKey.isEmpty()) continue
+                val activeModelId = activeModels[(modelStartIdx + modelOffset) % activeModels.size]
+                if (modelOffset > 0) {
+                    onStatusUpdate(
+                        "Switching to $activeModelId…",
+                        currentKeyIdx
+                    )
+                }
 
-                onStatusUpdate(
-                    "Translating with $activeModelId (Key #${keyIdx + 1}/$totalKeys)…",
-                    keyIdx
-                )
+                var modelSupported = true
+                var modelAllKeysAuthFailed = true
 
-                val httpResult = executeGeminiRequest(
-                    modelId = activeModelId,
-                    apiKey = apiKey,
-                    payload = requestPayload
-                )
+                for (attemptOffset in 0 until totalKeys) {
+                    ensureActive()
+                    val keyIdx = (currentKeyIdx + attemptOffset) % totalKeys
+                    val apiKey = apiKeys[keyIdx].key.trim()
+                    if (apiKey.isEmpty()) continue
 
-                when (httpResult) {
-                    is HttpCallResult.Success -> {
-                        val bubbles = parseBubblesFromResponse(httpResult.responseBody, ocrBlocks)
-                        return@withContext PageTranslationResult.Success(
-                            bubbles = bubbles,
-                            usedKeyIndex = keyIdx
-                        )
-                    }
+                    onStatusUpdate(
+                        "Translating with $activeModelId (Key #${keyIdx + 1}/$totalKeys)…",
+                        keyIdx
+                    )
 
-                    is HttpCallResult.ServerOverloaded -> {
-                        allKeysRateLimited = false
-                        sawServerOverload = true
-                        lastOverloadCode = httpResult.httpCode
-                        lastErrorMessage = "Model \"$activeModelId\" is overloaded (${httpResult.httpCode})."
-                        break
-                    }
+                    val httpResult = executeGeminiRequest(
+                        modelId = activeModelId,
+                        apiKey = apiKey,
+                        payload = requestPayload
+                    )
 
-                    is HttpCallResult.RateLimited -> {
-                        lastErrorMessage = httpResult.detail
-                        if (!hasFallenBackToLite) {
-                            triggerLiteFallback = true
-                            fallbackKeyIdx = keyIdx
-                            break
-                        }
-                        if (attemptOffset < totalKeys - 1) {
-                            val nextIdx = (keyIdx + 1) % totalKeys
-                            onStatusUpdate(
-                                "Key #${keyIdx + 1} quota reached — rotating to Key #${nextIdx + 1}…",
-                                nextIdx
+                    when (httpResult) {
+                        is HttpCallResult.Success -> {
+                            val bubbles = parseBubblesFromResponse(httpResult.responseBody, ocrBlocks)
+                            return@withContext PageTranslationResult.Success(
+                                bubbles = bubbles,
+                                usedKeyIndex = keyIdx
                             )
                         }
-                    }
 
-                    is HttpCallResult.AuthError -> {
-                        allKeysRateLimited = false
-                        lastErrorMessage = "Key #${keyIdx + 1} rejected: ${httpResult.detail}"
-                        if (!hasFallenBackToLite && httpResult.httpCode == 403) {
-                            triggerLiteFallback = true
-                            fallbackKeyIdx = keyIdx
+                        is HttpCallResult.TransientError -> {
+                            hadNonAuthResult = true
+                            modelAllKeysAuthFailed = false
+                            sawTransientError = true
+                            lastTransientCode = httpResult.httpCode
+                            lastTransientLabel = httpResult.reasonLabel
+                            lastErrorMessage = httpResult.detail
+
+                            if (httpResult.httpCode == 429 && attemptOffset < totalKeys - 1) {
+                                val nextIdx = (keyIdx + 1) % totalKeys
+                                onStatusUpdate(
+                                    "Key #${keyIdx + 1} rate limit (429) — rotating to Key #${nextIdx + 1}…",
+                                    nextIdx
+                                )
+                                continue
+                            }
+                            // For 503/502/504/timeout or exhausted 429 keys on this model,
+                            // break to immediately try the next fallback Free-Tier model!
                             break
                         }
-                        if (attemptOffset < totalKeys - 1) {
-                            val nextIdx = (keyIdx + 1) % totalKeys
-                            onStatusUpdate(
-                                "Key #${keyIdx + 1} unauthorized — trying Key #${nextIdx + 1}…",
-                                nextIdx
-                            )
-                        }
-                    }
 
-                    is HttpCallResult.FatalError -> {
-                        allKeysRateLimited = false
-                        if (!hasFallenBackToLite &&
-                            (httpResult.httpCode == 400 ||
-                                httpResult.httpCode == 403 ||
-                                httpResult.httpCode == 404)
-                        ) {
-                            triggerLiteFallback = true
-                            fallbackKeyIdx = keyIdx
+                        is HttpCallResult.AuthError -> {
+                            sawAuthError = true
+                            lastErrorMessage = "Key #${keyIdx + 1} rejected (${httpResult.httpCode}): ${httpResult.detail}"
+                            // HTTP 403 on a non-lite model can indicate model-tier restriction rather than a dead key
+                            if (httpResult.httpCode == 403 &&
+                                !activeModelId.equals(DEFAULT_MODEL_ID, ignoreCase = true)
+                            ) {
+                                modelAllKeysAuthFailed = false
+                                hadNonAuthResult = true
+                                unsupportedModels.add(activeModelId)
+                                modelSupported = false
+                                break
+                            }
+                            if (attemptOffset < totalKeys - 1) {
+                                val nextIdx = (keyIdx + 1) % totalKeys
+                                onStatusUpdate(
+                                    "Key #${keyIdx + 1} unauthorized — trying Key #${nextIdx + 1}…",
+                                    nextIdx
+                                )
+                            }
+                        }
+
+                        is HttpCallResult.FatalError -> {
+                            hadNonAuthResult = true
+                            modelAllKeysAuthFailed = false
+                            if (httpResult.httpCode == 400 || httpResult.httpCode == 404) {
+                                unsupportedModels.add(activeModelId)
+                                modelSupported = false
+                                lastErrorMessage =
+                                    "Model \"$activeModelId\" unavailable (${httpResult.httpCode}) — trying fallback model…"
+                                break
+                            }
+                            // Any other unexpected status: treat as transient rather than pausing permanently
+                            sawTransientError = true
+                            lastTransientCode = httpResult.httpCode
+                            lastTransientLabel = "Server busy (${httpResult.httpCode})"
+                            lastErrorMessage = httpResult.detail
                             break
-                        }
-                        lastErrorMessage = if (httpResult.httpCode == 404) {
-                            "Model \"$activeModelId\" is not enabled on this API key (404). Open Settings and tap \"Detect Models\" to pick a supported model."
-                        } else {
-                            httpResult.detail
-                        }
-                        if (httpResult.httpCode in 400..499 && httpResult.httpCode != 429) {
-                            return@withContext PageTranslationResult.Failure(lastErrorMessage)
                         }
                     }
                 }
-            }
 
-            if (triggerLiteFallback && !hasFallenBackToLite) {
-                hasFallenBackToLite = true
-                activeModelId = FALLBACK_MODEL_ID
-                overloadRound = 0
-                retryRound = 0
-                onStatusUpdate(
-                    "Falling back to $FALLBACK_MODEL_ID...",
-                    fallbackKeyIdx
-                )
-                delay(350L)
-                continue
-            }
-
-            if (sawServerOverload) {
-                if (!hasFallenBackToLite && overloadRound >= OVERLOAD_FALLBACK_AFTER_RETRIES) {
-                    hasFallenBackToLite = true
-                    activeModelId = FALLBACK_MODEL_ID
-                    overloadRound = 0
-                    retryRound = 0
-                    onStatusUpdate(
-                        "Model overloaded ($lastOverloadCode) — falling back to $FALLBACK_MODEL_ID...",
-                        currentKeyIdx
-                    )
-                    delay(400L)
-                    continue
-                } else if (overloadRound < OVERLOAD_BACKOFF_SECONDS.size) {
-                    val waitSec = OVERLOAD_BACKOFF_SECONDS[overloadRound]
-                    overloadRound++
-                    for (remaining in waitSec downTo 1) {
-                        ensureActive()
-                        onStatusUpdate(
-                            "$activeModelId overloaded ($lastOverloadCode) — retrying in ${remaining}s ($overloadRound/${OVERLOAD_BACKOFF_SECONDS.size})…",
-                            currentKeyIdx
-                        )
-                        delay(1_000L)
-                    }
-                    currentKeyIdx = (currentKeyIdx + 1) % totalKeys
-                    continue
-                } else {
+                // Permanent 401/403 across ALL API keys on the default Free-Tier model
+                if (modelSupported &&
+                    modelAllKeysAuthFailed &&
+                    sawAuthError &&
+                    !hadNonAuthResult &&
+                    activeModelId.equals(DEFAULT_MODEL_ID, ignoreCase = true)
+                ) {
                     return@withContext PageTranslationResult.Failure(
-                        "Gemini servers are temporarily overloaded ($lastOverloadCode). Please try again in a moment."
+                        message = lastErrorMessage,
+                        isPermanentAuthError = true
                     )
                 }
             }
 
-            if (allKeysRateLimited && autoRetryRateLimit && retryRound < BACKOFF_SECONDS.size) {
-                if (!hasFallenBackToLite) {
-                    hasFallenBackToLite = true
-                    activeModelId = FALLBACK_MODEL_ID
-                    retryRound = 0
-                    onStatusUpdate(
-                        "Falling back to $FALLBACK_MODEL_ID...",
-                        currentKeyIdx
-                    )
-                    delay(400L)
-                    continue
-                }
-                val waitSec = BACKOFF_SECONDS[retryRound]
-                retryRound++
+            // If every single active model & API key failed exclusively with permanent auth errors (401/403)
+            if (sawAuthError && !sawTransientError && !hadNonAuthResult) {
+                return@withContext PageTranslationResult.Failure(
+                    message = lastErrorMessage,
+                    isPermanentAuthError = true
+                )
+            }
+
+            // Transient errors (503, 502, 504, 500, 429, timeout/IOException): generous backoff + rotate key & model
+            val allowRetry = sawTransientError && (lastTransientCode != 429 || autoRetryRateLimit)
+            if (allowRetry && round < maxRounds) {
+                val waitSec = TRANSIENT_BACKOFF_SECONDS[round]
+                val displayRound = round + 1
+                round++
                 for (remaining in waitSec downTo 1) {
                     ensureActive()
                     onStatusUpdate(
-                        "Rate limit reached — retrying in ${remaining}s (attempt $retryRound/${BACKOFF_SECONDS.size})…",
+                        "$lastTransientLabel — retrying in ${remaining}s (round $displayRound/$maxRounds)…",
                         currentKeyIdx
                     )
                     delay(1_000L)
                 }
                 currentKeyIdx = (currentKeyIdx + 1) % totalKeys
-            } else {
-                val msg = if (allKeysRateLimited) {
-                    "Model \"$activeModelId\" hit quota/rate limit (429). Try gemini-3.5-flash-lite or tap \"Detect Models\" in Settings."
+                modelStartIdx = (modelStartIdx + 1) % activeModels.size.coerceAtLeast(1)
+                continue
+            }
+
+            return@withContext PageTranslationResult.Failure(
+                message = if (sawTransientError) {
+                    "$lastTransientLabel — retrying automatically…"
                 } else {
                     lastErrorMessage
-                }
-                return@withContext PageTranslationResult.Failure(msg)
-            }
+                },
+                isPermanentAuthError = sawAuthError && !sawTransientError,
+                isTransientError = sawTransientError
+            )
         }
         @Suppress("UNREACHABLE_CODE")
-        PageTranslationResult.Failure("Translation failed.")
+        PageTranslationResult.Failure("Translation failed.", isTransientError = true)
     }
 
     private fun encodeDownscaledJpegBase64(file: File): String {
@@ -533,8 +544,12 @@ If the page has no translatable text, return [].
 
     private sealed interface HttpCallResult {
         data class Success(val responseBody: String) : HttpCallResult
-        data class ServerOverloaded(val httpCode: Int, val detail: String) : HttpCallResult
-        data class RateLimited(val httpCode: Int, val detail: String) : HttpCallResult
+        data class TransientError(
+            val httpCode: Int,
+            val reasonLabel: String,
+            val detail: String
+        ) : HttpCallResult
+
         data class AuthError(val httpCode: Int, val detail: String) : HttpCallResult
         data class FatalError(val httpCode: Int, val detail: String) : HttpCallResult
     }
@@ -579,15 +594,23 @@ If the page has no translatable text, return [].
                 val apiErrorMsg = extractApiErrorMessage(body) ?: "HTTP $code"
                 val lower = (apiErrorMsg + " " + body).lowercase()
                 when {
-                    code == 503 || code == 500 || code == 502 || code == 504 ||
+                    code == 503 || code == 502 || code == 504 || code == 500 ||
                         lower.contains("high demand") ||
                         lower.contains("unavailable") ||
                         lower.contains("overloaded") ||
                         lower.contains("try again later") ->
-                        HttpCallResult.ServerOverloaded(code, apiErrorMsg)
+                        HttpCallResult.TransientError(
+                            httpCode = code,
+                            reasonLabel = "Server busy ($code)",
+                            detail = apiErrorMsg
+                        )
 
                     code == 429 || lower.contains("resource_exhausted") || lower.contains("quota") ->
-                        HttpCallResult.RateLimited(code, apiErrorMsg)
+                        HttpCallResult.TransientError(
+                            httpCode = 429,
+                            reasonLabel = "Server busy (429)",
+                            detail = apiErrorMsg
+                        )
 
                     code == 401 || code == 403 || lower.contains("api_key_invalid") ->
                         HttpCallResult.AuthError(code, apiErrorMsg)
@@ -597,10 +620,23 @@ If the page has no translatable text, return [].
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: SocketTimeoutException) {
+            HttpCallResult.TransientError(
+                httpCode = 504,
+                reasonLabel = "Network timeout",
+                detail = e.localizedMessage ?: "Request timed out"
+            )
+        } catch (e: IOException) {
+            HttpCallResult.TransientError(
+                httpCode = 503,
+                reasonLabel = "Network hiccup",
+                detail = e.localizedMessage ?: "Connection interrupted"
+            )
         } catch (e: Exception) {
-            HttpCallResult.FatalError(
-                httpCode = -1,
-                detail = "Network error: ${e.localizedMessage ?: "Unable to reach Gemini API"}"
+            HttpCallResult.TransientError(
+                httpCode = 503,
+                reasonLabel = "Temporary network error",
+                detail = e.localizedMessage ?: "Unable to reach Gemini API"
             )
         } finally {
             connection?.disconnect()
