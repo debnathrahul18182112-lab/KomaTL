@@ -198,10 +198,13 @@
     <!-- Multi-AI Fallback Chain & Backup AI Keys -->
     <string name="settings_engine_mode_label">Translation Engine Mode</string>
     <string name="settings_backup_keys_section">Backup AI Keys (Optional)</string>
-    <string name="settings_backup_keys_subtitle">Add free GroqCloud or OpenRouter keys so chapters keep translating automatically if Gemini hits 503 or quota limits.</string>
+    <string name="settings_backup_keys_subtitle">Add free GroqCloud, Sarvam.ai, or OpenRouter keys so chapters keep translating automatically if Gemini hits 503 or quota limits.</string>
     <string name="settings_groq_key_label">Groq API Key (1,000 free/day)</string>
     <string name="settings_groq_key_hint">gsk_…</string>
     <string name="settings_groq_link_action">Get free Groq key at console.groq.com/keys</string>
+    <string name="settings_sarvam_key_label">Sarvam.ai API Key (Gemma 4)</string>
+    <string name="settings_sarvam_key_hint">sk_…</string>
+    <string name="settings_sarvam_link_action">Get Sarvam.ai key at dashboard.sarvam.ai</string>
     <string name="settings_openrouter_key_label">OpenRouter API Key (Free Vision)</string>
     <string name="settings_openrouter_key_hint">sk-or-…</string>
     <string name="settings_openrouter_link_action">Get free OpenRouter key at openrouter.ai/keys</string>
@@ -209,6 +212,11 @@
     <string name="settings_key_saved_badge">Saved</string>
     <string name="settings_offline_fallback_title">Enable Offline ML Kit Emergency Fallback</string>
     <string name="settings_offline_fallback_note">Downloads ~30MB JA→EN model once; translates unlimited pages offline if all cloud APIs are busy.</string>
+    <string name="settings_offline_status_ready">Ready offline</string>
+    <string name="settings_offline_status_downloading">Downloading (~30MB)...</string>
+    <string name="settings_offline_status_not_downloaded">Not downloaded</string>
+    <string name="settings_offline_download_cta">Download Offline Model</string>
+    <string name="settings_offline_model_label">Offline JA→EN Model (~30MB)</string>
     <string name="queue_engine_not_ready">Translation engine not configured yet</string>
 
     <!-- App Theme Selector & Redesigned Update Dialog -->

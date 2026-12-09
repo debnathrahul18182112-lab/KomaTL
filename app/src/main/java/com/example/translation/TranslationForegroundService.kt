@@ -276,6 +276,7 @@ class TranslationForegroundService : Service() {
                     state.statusMessage.contains("Falling back", ignoreCase = true) ||
                     state.statusMessage.contains("Switching", ignoreCase = true) ||
                     state.statusMessage.contains("GroqCloud", ignoreCase = true) ||
+                    state.statusMessage.contains("Sarvam", ignoreCase = true) ||
                     state.statusMessage.contains("OpenRouter", ignoreCase = true) ||
                     state.statusMessage.contains("offline", ignoreCase = true) ||
                     state.statusMessage.contains("high demand", ignoreCase = true) -> {

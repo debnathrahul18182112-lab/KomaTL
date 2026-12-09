@@ -2,7 +2,9 @@ package com.example.ui.screens
 
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,19 +14,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -36,9 +42,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
@@ -49,7 +57,9 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.AppSettings
+import com.example.translation.OfflineMlKitTranslator
 import com.example.ui.theme.AuroraTeal
+import com.example.ui.theme.CoralError
 import com.example.ui.theme.EmeraldContainer
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.GlassBorderBright
@@ -57,27 +67,45 @@ import com.example.ui.theme.GlassBorderSubtle
 import com.example.ui.theme.GlassCard
 import com.example.ui.theme.GlassSurfaceElevated
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import kotlinx.coroutines.launch
 
 private const val GROQ_KEYS_URL = "https://console.groq.com/keys"
+private const val SARVAM_KEYS_URL = "https://dashboard.sarvam.ai/"
 private const val OPENROUTER_KEYS_URL = "https://openrouter.ai/keys"
 
 @Composable
 internal fun BackupAiKeysCard(
     settings: AppSettings,
     onSaveGroqApiKey: (String) -> Unit,
+    onSaveSarvamApiKey: (String) -> Unit,
     onSaveOpenRouterApiKey: (String) -> Unit,
     onOfflineFallbackChange: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
+    val scope = rememberCoroutineScope()
+    val offlineTranslator = remember { OfflineMlKitTranslator() }
 
     var groqDraft by remember { mutableStateOf(settings.groqApiKey) }
+    var sarvamDraft by remember { mutableStateOf(settings.sarvamApiKey) }
     var openRouterDraft by remember { mutableStateOf(settings.openRouterApiKey) }
     var showGroqKey by remember { mutableStateOf(false) }
+    var showSarvamKey by remember { mutableStateOf(false) }
     var showOpenRouterKey by remember { mutableStateOf(false) }
+
+    var isOfflineModelReady by remember { mutableStateOf(false) }
+    var isDownloadingOfflineModel by remember { mutableStateOf(false) }
+    var offlineModelError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        isOfflineModelReady = offlineTranslator.isModelDownloaded()
+    }
 
     LaunchedEffect(settings.groqApiKey) {
         if (groqDraft != settings.groqApiKey) groqDraft = settings.groqApiKey
+    }
+    LaunchedEffect(settings.sarvamApiKey) {
+        if (sarvamDraft != settings.sarvamApiKey) sarvamDraft = settings.sarvamApiKey
     }
     LaunchedEffect(settings.openRouterApiKey) {
         if (openRouterDraft != settings.openRouterApiKey) openRouterDraft = settings.openRouterApiKey
@@ -132,6 +160,33 @@ internal fun BackupAiKeysCard(
                     uriHandler.openUri(GROQ_KEYS_URL)
                 } catch (_: Exception) {
                     Toast.makeText(context, "Visit console.groq.com/keys", Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+        HorizontalDivider(color = GlassBorderSubtle)
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Sarvam.ai API Key (Token Factory — Gemma 4)
+        BackupKeyInputSection(
+            label = stringResource(R.string.settings_sarvam_key_label),
+            placeholder = stringResource(R.string.settings_sarvam_key_hint),
+            value = sarvamDraft,
+            isSaved = settings.hasSarvamKey && sarvamDraft.trim() == settings.sarvamApiKey,
+            isVisible = showSarvamKey,
+            linkText = stringResource(R.string.settings_sarvam_link_action),
+            inputTestTag = "settings_sarvam_key_input",
+            saveButtonTestTag = "settings_sarvam_key_save",
+            linkTestTag = "settings_sarvam_key_link",
+            onValueChange = { sarvamDraft = it },
+            onToggleVisible = { showSarvamKey = !showSarvamKey },
+            onSave = { onSaveSarvamApiKey(sarvamDraft) },
+            onOpenLink = {
+                try {
+                    uriHandler.openUri(SARVAM_KEYS_URL)
+                } catch (_: Exception) {
+                    Toast.makeText(context, "Visit dashboard.sarvam.ai", Toast.LENGTH_SHORT).show()
                 }
             }
         )
@@ -199,6 +254,232 @@ internal fun BackupAiKeysCard(
                 ),
                 modifier = Modifier.testTag("settings_offline_fallback_switch")
             )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Live Offline JA->EN Model Status & 1-Tap Download Button (4G/5G + Wi-Fi)
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = GlassSurfaceElevated,
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (isOfflineModelReady) {
+                    EmeraldSuccess.copy(alpha = 0.45f)
+                } else {
+                    GlassBorderBright
+                }
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_offline_model_status_card")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_offline_model_label),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    Surface(
+                        color = when {
+                            isDownloadingOfflineModel -> MaterialTheme.colorScheme.primaryContainer
+                            isOfflineModelReady -> EmeraldContainer
+                            else -> MaterialTheme.colorScheme.surface
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = when {
+                                isDownloadingOfflineModel -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                isOfflineModelReady -> EmeraldSuccess.copy(alpha = 0.45f)
+                                else -> GlassBorderBright
+                            }
+                        )
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) {
+                            when {
+                                isDownloadingOfflineModel -> {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(11.dp),
+                                        strokeWidth = 1.8.dp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = stringResource(R.string.settings_offline_status_downloading),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.testTag("settings_offline_model_status_text")
+                                    )
+                                }
+
+                                isOfflineModelReady -> {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = null,
+                                        tint = EmeraldSuccess,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = stringResource(R.string.settings_offline_status_ready),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = EmeraldSuccess,
+                                        modifier = Modifier.testTag("settings_offline_model_status_text")
+                                    )
+                                }
+
+                                else -> {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.onSurfaceVariant)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = stringResource(R.string.settings_offline_status_not_downloaded),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.testTag("settings_offline_model_status_text")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (isOfflineModelReady) {
+                    OutlinedButton(
+                        onClick = {
+                            if (isDownloadingOfflineModel) return@OutlinedButton
+                            isDownloadingOfflineModel = true
+                            offlineModelError = null
+                            scope.launch {
+                                val res = offlineTranslator.downloadModelNow()
+                                isDownloadingOfflineModel = false
+                                res.fold(
+                                    onSuccess = {
+                                        isOfflineModelReady = offlineTranslator.isModelDownloaded()
+                                        Toast.makeText(
+                                            context,
+                                            "Offline JA→EN model verified and ready",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
+                                    onFailure = { err ->
+                                        offlineModelError = err.localizedMessage ?: "Offline model download failed"
+                                    }
+                                )
+                            }
+                        },
+                        enabled = !isDownloadingOfflineModel,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.55f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = EmeraldSuccess),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_download_offline_model_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.settings_offline_download_cta),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            if (isDownloadingOfflineModel) return@Button
+                            isDownloadingOfflineModel = true
+                            offlineModelError = null
+                            scope.launch {
+                                val res = offlineTranslator.downloadModelNow()
+                                isDownloadingOfflineModel = false
+                                res.fold(
+                                    onSuccess = {
+                                        isOfflineModelReady = offlineTranslator.isModelDownloaded()
+                                        Toast.makeText(
+                                            context,
+                                            "Offline JA→EN model downloaded and ready",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
+                                    onFailure = { err ->
+                                        offlineModelError = err.localizedMessage ?: "Offline model download failed"
+                                    }
+                                )
+                            }
+                        },
+                        enabled = !isDownloadingOfflineModel,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_download_offline_model_button")
+                    ) {
+                        if (isDownloadingOfflineModel) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.settings_offline_status_downloading),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.settings_offline_download_cta),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                offlineModelError?.let { err ->
+                    Text(
+                        text = err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CoralError,
+                        modifier = Modifier.testTag("settings_offline_model_error_text")
+                    )
+                }
+            }
         }
     }
 }

@@ -1,7 +1,7 @@
 {
-  "latestVersion": "2.0.0",
-  "latestVersionCode": 14,
-  "releaseNotes": "- New 3-Theme System with smooth 320ms animated transitions: Crimson Ink (default), Obsidian Blue, and pure black AMOLED Ghost\n- Added a visual App Theme selector card at the top of Settings with instant swatch previews and active border highlights\n- Redesigned the In-App Update dialog into a 100% solid opaque Material 3 experience with rich darkened scrim, version transition pill, scrollable bullet changelog card, smooth download progress bar, and animated footer actions",
-  "apkUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v2.0.0/KomaTL-v2.0.0.apk",
-  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v2.0.0/KomaTL-v2.0.0.apk"
+  "latestVersion": "2.1.1",
+  "latestVersionCode": 16,
+  "releaseNotes": "- Fixed Offline ML Kit Japanese-to-English model downloads over 4G/5G Mobile Data as well as Wi-Fi with clean cancellable coroutine task handling and RemoteModelManager status checks\n- Added full ML Kit Translate, Vision, and Common R8/ProGuard keep rules so release builds never strip offline translation internals\n- Cleaned vertical Japanese OCR line breaks before offline translation and added a 1-tap Download Offline Model (~30MB) button with live status in Settings",
+  "apkUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v2.1.1/KomaTL-v2.1.1.apk",
+  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v2.1.1/KomaTL-v2.1.1.apk"
 }

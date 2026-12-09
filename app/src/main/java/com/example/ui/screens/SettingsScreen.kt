@@ -139,6 +139,7 @@ fun SettingsScreen(
     onSelectEngineMode: (TranslationEngineMode) -> Unit,
     onSelectThemePreset: (AppThemePreset) -> Unit,
     onSaveGroqApiKey: (String) -> Unit,
+    onSaveSarvamApiKey: (String) -> Unit,
     onSaveOpenRouterApiKey: (String) -> Unit,
     onOfflineFallbackChange: (Boolean) -> Unit,
     onTranslateSfxChange: (Boolean) -> Unit,
@@ -418,11 +419,12 @@ fun SettingsScreen(
                 }
             }
 
-            // 1b. Backup AI Keys (GroqCloud, OpenRouter Vision, Offline ML Kit Fallback)
+            // 1b. Backup AI Keys (GroqCloud, Sarvam.ai, OpenRouter Vision, Offline ML Kit Fallback)
             item(key = "backup_ai_keys_section") {
                 BackupAiKeysCard(
                     settings = settings,
                     onSaveGroqApiKey = onSaveGroqApiKey,
+                    onSaveSarvamApiKey = onSaveSarvamApiKey,
                     onSaveOpenRouterApiKey = onSaveOpenRouterApiKey,
                     onOfflineFallbackChange = onOfflineFallbackChange
                 )

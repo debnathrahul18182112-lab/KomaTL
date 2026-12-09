@@ -22,6 +22,7 @@ class TranslationOrchestrator {
     private val ocrDetector = JapaneseOcrDetector()
     private val geminiTranslator = GeminiMangaTranslator()
     private val groqTranslator = GroqOcrTranslator()
+    private val sarvamTranslator = SarvamOcrTranslator()
     private val openRouterTranslator = OpenRouterVisionTranslator(geminiTranslator)
     private val offlineTranslator = OfflineMlKitTranslator()
 
@@ -77,6 +78,15 @@ class TranslationOrchestrator {
                 )
             }
 
+            TranslationEngineMode.SARVAM_OCR -> {
+                sarvamTranslator.translateBlocks(
+                    ocrBlocks = ocrBlocks,
+                    apiKey = settings.sarvamApiKey,
+                    translateSfx = settings.translateSfx,
+                    onStatusUpdate = { status -> onStatusUpdate(status, 0) }
+                )
+            }
+
             TranslationEngineMode.OPENROUTER_VISION -> {
                 openRouterTranslator.translatePage(
                     imageFile = imageFile,
@@ -113,7 +123,10 @@ class TranslationOrchestrator {
         safeGeminiIdx: Int,
         onStatusUpdate: (status: String, activeGeminiKeyIndex: Int) -> Unit
     ): PageTranslationResult {
-        val hasBackupTier = settings.hasGroqKey || settings.hasOpenRouterKey || settings.enableOfflineFallback
+        val hasBackupTier = settings.hasGroqKey ||
+            settings.hasSarvamKey ||
+            settings.hasOpenRouterKey ||
+            settings.enableOfflineFallback
         var triedGemini = false
         var triedAnyCloud = false
         var lastFailure: PageTranslationResult.Failure? = null
@@ -167,7 +180,26 @@ class TranslationOrchestrator {
             }
         }
 
-        // Tier 3: OpenRouter Free Vision
+        // Tier 3: Sarvam.ai Token Factory (Gemma 4 OCR + LLM -> DeepSeek V4.1 Flash fallback)
+        if (settings.hasSarvamKey) {
+            triedAnyCloud = true
+            onStatusUpdate("Switching to Sarvam.ai (Gemma 4)...", safeGeminiIdx)
+            val sarvamResult = sarvamTranslator.translateBlocks(
+                ocrBlocks = ocrBlocks,
+                apiKey = settings.sarvamApiKey,
+                translateSfx = settings.translateSfx,
+                onStatusUpdate = { status -> onStatusUpdate(status, safeGeminiIdx) }
+            )
+            when (sarvamResult) {
+                is PageTranslationResult.Success -> return sarvamResult
+                is PageTranslationResult.Failure -> {
+                    lastFailure = sarvamResult
+                    if (sarvamResult.isTransientError) sawAnyTransient = true
+                }
+            }
+        }
+
+        // Tier 4: OpenRouter Free Vision
         if (settings.hasOpenRouterKey) {
             triedAnyCloud = true
             onStatusUpdate("Switching to OpenRouter Vision...", safeGeminiIdx)

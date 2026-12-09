@@ -571,6 +571,7 @@ private fun KomaAppContent(
                                         onSelectEngineMode = viewModel::selectEngineMode,
                                         onSelectThemePreset = viewModel::selectThemePreset,
                                         onSaveGroqApiKey = viewModel::updateGroqApiKey,
+                                        onSaveSarvamApiKey = viewModel::updateSarvamApiKey,
                                         onSaveOpenRouterApiKey = viewModel::updateOpenRouterApiKey,
                                         onOfflineFallbackChange = viewModel::setOfflineFallbackEnabled,
                                         onTranslateSfxChange = viewModel::setTranslateSfx,

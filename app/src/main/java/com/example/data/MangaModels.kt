@@ -105,7 +105,7 @@ enum class TranslationEngineMode(
     AUTO_CHAIN(
         id = "auto_chain",
         title = "Auto Fallback Chain",
-        description = "Auto Fallback Chain (Gemini → Groq → OpenRouter → Offline)"
+        description = "Auto Fallback Chain (Gemini → Groq → Sarvam → OpenRouter → Offline)"
     ),
     GEMINI_ONLY(
         id = "gemini_only",
@@ -116,6 +116,11 @@ enum class TranslationEngineMode(
         id = "groq_ocr",
         title = "GroqCloud Fast OCR + LLM",
         description = "GroqCloud Fast OCR + LLM (1,000/day Free)"
+    ),
+    SARVAM_OCR(
+        id = "sarvam_ocr",
+        title = "Sarvam.ai (Gemma 4 OCR + LLM)",
+        description = "Sarvam.ai (Gemma 4 OCR + LLM)"
     ),
     OPENROUTER_VISION(
         id = "openrouter_vision",
@@ -180,6 +185,7 @@ data class AppSettings(
     val themePreset: AppThemePreset = AppThemePreset.CRIMSON_INK,
     val engineMode: TranslationEngineMode = TranslationEngineMode.AUTO_CHAIN,
     val groqApiKey: String = "",
+    val sarvamApiKey: String = "",
     val openRouterApiKey: String = "",
     val enableOfflineFallback: Boolean = true,
     val translateSfx: Boolean = true,
@@ -204,15 +210,19 @@ data class AppSettings(
     val hasGroqKey: Boolean
         get() = groqApiKey.isNotBlank()
 
+    val hasSarvamKey: Boolean
+        get() = sarvamApiKey.isNotBlank()
+
     val hasOpenRouterKey: Boolean
         get() = openRouterApiKey.isNotBlank()
 
     val canTranslateNow: Boolean
         get() = when (engineMode) {
             TranslationEngineMode.AUTO_CHAIN ->
-                hasGeminiKey || hasGroqKey || hasOpenRouterKey || enableOfflineFallback
+                hasGeminiKey || hasGroqKey || hasSarvamKey || hasOpenRouterKey || enableOfflineFallback
             TranslationEngineMode.GEMINI_ONLY -> hasGeminiKey
             TranslationEngineMode.GROQ_OCR -> hasGroqKey
+            TranslationEngineMode.SARVAM_OCR -> hasSarvamKey
             TranslationEngineMode.OPENROUTER_VISION -> hasOpenRouterKey
             TranslationEngineMode.OFFLINE_MLKIT -> true
         }
@@ -223,10 +233,12 @@ data class AppSettings(
                 "Add a Gemini API key in Settings, or switch Translation Engine Mode."
             TranslationEngineMode.GROQ_OCR ->
                 "Add a free Groq API key (gsk_...) in Settings to use GroqCloud Fast OCR + LLM."
+            TranslationEngineMode.SARVAM_OCR ->
+                "Add a Sarvam.ai API key (sk_...) in Settings to use Sarvam.ai (Gemma 4 OCR + LLM)."
             TranslationEngineMode.OPENROUTER_VISION ->
                 "Add a free OpenRouter API key (sk-or-...) in Settings to use OpenRouter Vision."
             TranslationEngineMode.AUTO_CHAIN ->
-                "Add a Gemini, Groq, or OpenRouter API key in Settings — or enable Offline ML Kit fallback."
+                "Add a Gemini, Groq, Sarvam.ai, or OpenRouter API key in Settings — or enable Offline ML Kit fallback."
             TranslationEngineMode.OFFLINE_MLKIT -> ""
         }
 
@@ -236,6 +248,7 @@ data class AppSettings(
                 val tiers = buildList {
                     if (hasGeminiKey) add("Gemini ($activeModelId)")
                     if (hasGroqKey) add("Groq")
+                    if (hasSarvamKey) add("Sarvam")
                     if (hasOpenRouterKey) add("OpenRouter")
                     if (enableOfflineFallback) add("Offline ML Kit")
                 }
@@ -247,6 +260,7 @@ data class AppSettings(
             }
             TranslationEngineMode.GEMINI_ONLY -> "Gemini Vision • $activeModelId"
             TranslationEngineMode.GROQ_OCR -> "GroqCloud OCR + LLM (1,000/day Free)"
+            TranslationEngineMode.SARVAM_OCR -> "Sarvam.ai • Gemma 4 OCR + LLM"
             TranslationEngineMode.OPENROUTER_VISION -> "OpenRouter Free Vision"
             TranslationEngineMode.OFFLINE_MLKIT -> "100% Offline ML Kit (JA → EN)"
         }

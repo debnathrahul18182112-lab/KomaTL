@@ -510,6 +510,17 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateSarvamApiKey(rawKey: String) {
+        val cleaned = rawKey.trim()
+        val updated = settingsRepository.updateSarvamApiKey(cleaned)
+        TranslationQueueManager.clearError()
+        _uiState.update { it.copy(settings = updated) }
+        viewModelScope.launch {
+            val msg = if (cleaned.isEmpty()) "Sarvam.ai API key cleared" else "Sarvam.ai API key saved locally"
+            _events.emit(KomaUiEvent.ShowSnackbar(msg))
+        }
+    }
+
     fun updateOpenRouterApiKey(rawKey: String) {
         val cleaned = rawKey.trim()
         val updated = settingsRepository.updateOpenRouterApiKey(cleaned)
