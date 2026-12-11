@@ -552,20 +552,12 @@ private fun EngineStatusBanner(
                 if (settings.hasCloudflareConfig) add("Cloudflare")
                 if (settings.hasSarvamKey) add("Sarvam")
                 if (settings.hasOpenRouterKey) add("OpenRouter")
-                if (settings.enableOfflineFallback) add("Offline ML Kit")
             }
             "Auto Chain Ready • ${activeTiers.joinToString(" → ")}"
         }
     }
 
-    val subtitleText = when {
-        !isReady -> settings.missingEngineRequirementMessage
-        settings.engineMode == TranslationEngineMode.AUTO_CHAIN && !settings.hasGeminiKey &&
-            !settings.hasGroqKey && !settings.hasCloudflareConfig && !settings.hasSarvamKey &&
-            !settings.hasOpenRouterKey && settings.enableOfflineFallback ->
-            "No cloud keys set — translating offline via ML Kit (add Gemini/Groq/Cloudflare/Sarvam/OpenRouter keys in Settings for cloud AI)."
-        else -> null
-    }
+    val subtitleText = if (!isReady) settings.missingEngineRequirementMessage else null
 
     Surface(
         shape = RoundedCornerShape(20.dp),

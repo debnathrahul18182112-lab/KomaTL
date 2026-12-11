@@ -105,7 +105,7 @@ enum class TranslationEngineMode(
     AUTO_CHAIN(
         id = "auto_chain",
         title = "Auto Fallback Chain",
-        description = "Auto Fallback Chain (Gemini → Groq → Cloudflare → Sarvam → OpenRouter → Offline)"
+        description = "Auto Fallback Chain (Gemini → Groq → Cloudflare → Sarvam → OpenRouter)"
     ),
     GEMINI_ONLY(
         id = "gemini_only",
@@ -194,7 +194,7 @@ data class AppSettings(
     val cloudflareApiToken: String = "",
     val sarvamApiKey: String = "",
     val openRouterApiKey: String = "",
-    val enableOfflineFallback: Boolean = true,
+    val enableOfflineFallback: Boolean = false,
     val translateSfx: Boolean = true,
     val autoRetryRateLimit: Boolean = true,
     val signedInEmail: String = "",
@@ -229,7 +229,7 @@ data class AppSettings(
     val canTranslateNow: Boolean
         get() = when (engineMode) {
             TranslationEngineMode.AUTO_CHAIN ->
-                hasGeminiKey || hasGroqKey || hasCloudflareConfig || hasSarvamKey || hasOpenRouterKey || enableOfflineFallback
+                hasGeminiKey || hasGroqKey || hasCloudflareConfig || hasSarvamKey || hasOpenRouterKey
             TranslationEngineMode.GEMINI_ONLY -> hasGeminiKey
             TranslationEngineMode.GROQ_OCR -> hasGroqKey
             TranslationEngineMode.CLOUDFLARE_OCR -> hasCloudflareConfig
@@ -251,7 +251,7 @@ data class AppSettings(
             TranslationEngineMode.OPENROUTER_VISION ->
                 "Add a free OpenRouter API key (sk-or-...) in Settings to use OpenRouter Vision."
             TranslationEngineMode.AUTO_CHAIN ->
-                "Add a Gemini, Groq, Cloudflare, Sarvam.ai, or OpenRouter key in Settings — or enable Offline ML Kit fallback."
+                "Add at least one cloud API key (Gemini, Groq, Cloudflare, Sarvam.ai, or OpenRouter) in Settings — or choose 100% Offline ML Kit manually."
             TranslationEngineMode.OFFLINE_MLKIT -> ""
         }
 
@@ -264,10 +264,9 @@ data class AppSettings(
                     if (hasCloudflareConfig) add("Cloudflare")
                     if (hasSarvamKey) add("Sarvam")
                     if (hasOpenRouterKey) add("OpenRouter")
-                    if (enableOfflineFallback) add("Offline ML Kit")
                 }
                 if (tiers.isEmpty()) {
-                    "Auto Chain • No engine enabled"
+                    "Auto Chain • Add a cloud API key"
                 } else {
                     "Auto Chain: ${tiers.joinToString(" → ")}"
                 }

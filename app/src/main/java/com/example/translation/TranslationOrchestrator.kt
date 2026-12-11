@@ -8,14 +8,15 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
- * 4-Tier Multi-AI Translation Orchestrator so manga chapters NEVER stall on HTTP 503 or quota limits:
+ * Multi-AI Translation Orchestrator so manga chapters NEVER stall on HTTP 503 or quota limits:
  *   Tier 1: Google Gemini Vision (multi-model Free-Tier rotation + multi-key rotation)
  *   Tier 2: GroqCloud Fast OCR + LLM (1,000 free requests/day, zero image upload)
- *   Tier 3: OpenRouter Free Vision (openrouter/free -> google/gemma-4-26b-a4b-it:free)
- *   Tier 4: 100% Offline Google ML Kit Japanese -> English (unlimited, no API key required)
+ *   Tier 3: Cloudflare Workers AI (10,000 free Neurons/day, gpt-oss-20b -> gpt-oss-120b)
+ *   Tier 4: Sarvam.ai Token Factory (gemma4 -> deepseekv4.1-flash-1017)
+ *   Tier 5: OpenRouter Free Vision (openrouter/free -> google/gemma-4-26b-a4b-it:free)
  *
- * Also allows directly running any individual tier (GEMINI_ONLY, GROQ_OCR, OPENROUTER_VISION,
- * OFFLINE_MLKIT) even when zero Gemini API keys are configured.
+ * Offline ML Kit is strictly opt-in ONLY when the user explicitly selects `OFFLINE_MLKIT` as
+ * their manual engine mode, and NEVER overwrites chapters during `AUTO_CHAIN` fallback.
  */
 class TranslationOrchestrator {
 
@@ -137,17 +138,14 @@ class TranslationOrchestrator {
         val hasBackupTier = settings.hasGroqKey ||
             settings.hasCloudflareConfig ||
             settings.hasSarvamKey ||
-            settings.hasOpenRouterKey ||
-            settings.enableOfflineFallback
+            settings.hasOpenRouterKey
         var triedGemini = false
-        var triedAnyCloud = false
         var lastFailure: PageTranslationResult.Failure? = null
         var sawAnyTransient = false
 
         // Tier 1: Google Gemini Vision
         if (settings.hasGeminiKey) {
             triedGemini = true
-            triedAnyCloud = true
             val geminiResult = geminiTranslator.translatePage(
                 imageFile = imageFile,
                 apiKeys = settings.apiKeys,
@@ -172,7 +170,6 @@ class TranslationOrchestrator {
 
         // Tier 2: GroqCloud Fast OCR + LLM (1,000 free/day)
         if (settings.hasGroqKey) {
-            triedAnyCloud = true
             onStatusUpdate(
                 if (triedGemini) "Gemini busy — using GroqCloud..." else "Translating via GroqCloud...",
                 safeGeminiIdx
@@ -194,7 +191,6 @@ class TranslationOrchestrator {
 
         // Tier 3: Cloudflare Workers AI (10,000 free Neurons/day, gpt-oss-20b -> gpt-oss-120b)
         if (settings.hasCloudflareConfig) {
-            triedAnyCloud = true
             onStatusUpdate("Switching to Cloudflare Workers AI...", safeGeminiIdx)
             val cloudflareResult = cloudflareTranslator.translateBlocks(
                 ocrBlocks = ocrBlocks,
@@ -214,7 +210,6 @@ class TranslationOrchestrator {
 
         // Tier 4: Sarvam.ai Token Factory (Gemma 4 OCR + LLM -> DeepSeek V4.1 Flash fallback)
         if (settings.hasSarvamKey) {
-            triedAnyCloud = true
             onStatusUpdate("Switching to Sarvam.ai (Gemma 4)...", safeGeminiIdx)
             val sarvamResult = sarvamTranslator.translateBlocks(
                 ocrBlocks = ocrBlocks,
@@ -231,9 +226,8 @@ class TranslationOrchestrator {
             }
         }
 
-        // Tier 4: OpenRouter Free Vision
+        // Tier 5: OpenRouter Free Vision
         if (settings.hasOpenRouterKey) {
-            triedAnyCloud = true
             onStatusUpdate("Switching to OpenRouter Vision...", safeGeminiIdx)
             val openRouterResult = openRouterTranslator.translatePage(
                 imageFile = imageFile,
@@ -251,28 +245,8 @@ class TranslationOrchestrator {
             }
         }
 
-        // Tier 4: 100% Offline Google ML Kit Japanese -> English Emergency Fallback
-        if (settings.enableOfflineFallback) {
-            onStatusUpdate(
-                if (triedAnyCloud) {
-                    "Cloud busy — translating offline (ML Kit)..."
-                } else {
-                    "Translating offline (ML Kit)..."
-                },
-                safeGeminiIdx
-            )
-            val offlineResult = offlineTranslator.translateBlocks(
-                ocrBlocks = ocrBlocks,
-                onStatusUpdate = { status -> onStatusUpdate(status, safeGeminiIdx) }
-            )
-            when (offlineResult) {
-                is PageTranslationResult.Success -> return offlineResult
-                is PageTranslationResult.Failure -> {
-                    lastFailure = offlineResult
-                    if (offlineResult.isTransientError) sawAnyTransient = true
-                }
-            }
-        }
+        // Note: Offline ML Kit is intentionally NOT part of AUTO_CHAIN so literal offline
+        // translations never overwrite manga chapters. Users may still select OFFLINE_MLKIT manually.
 
         val finalFailure = lastFailure ?: PageTranslationResult.Failure(
             message = settings.missingEngineRequirementMessage,

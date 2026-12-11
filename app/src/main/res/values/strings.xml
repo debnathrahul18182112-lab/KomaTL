@@ -218,8 +218,8 @@
     <string name="settings_openrouter_link_action">Get free OpenRouter key at openrouter.ai/keys</string>
     <string name="settings_save_key_short">Save</string>
     <string name="settings_key_saved_badge">Saved</string>
-    <string name="settings_offline_fallback_title">Enable Offline ML Kit Emergency Fallback</string>
-    <string name="settings_offline_fallback_note">Downloads ~30MB JA→EN model once; translates unlimited pages offline if all cloud APIs are busy.</string>
+    <string name="settings_offline_fallback_title">Offline ML Kit (Manual Mode Only)</string>
+    <string name="settings_offline_fallback_note">Downloads ~30MB JA→EN model once for manual Offline ML Kit mode. Never runs automatically in Auto Fallback Chain.</string>
     <string name="settings_offline_status_ready">Ready offline</string>
     <string name="settings_offline_status_downloading">Downloading (~30MB)...</string>
     <string name="settings_offline_status_not_downloaded">Not downloaded</string>

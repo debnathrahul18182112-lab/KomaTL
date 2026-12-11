@@ -13,17 +13,12 @@ import com.example.BuildConfig
 import com.example.update.ApkDownloadProgress
 import com.example.update.ApkDownloadResult
 import java.io.BufferedInputStream
-import java.io.BufferedOutputStream
 import java.io.BufferedReader
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.Locale
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -106,56 +101,26 @@ object KomaVaultBridge {
         onProgress: (ExportProgress) -> Unit = {}
     ): KomaVaultOpenResult = withContext(Dispatchers.IO) {
         try {
-            val repo = ChapterRepository(context)
-            val pages = repo.getChapterPages(chapter.id)
-            if (pages.isEmpty()) {
-                return@withContext KomaVaultOpenResult.Error(
-                    "No pages found for \"${chapter.title}\"."
-                )
-            }
-
-            // Package into <filesDir>/shared/<ChapterTitle>-EN.cbz
+            // Package into <filesDir>/shared/<ChapterTitle>-EN.cbz via ChapterExporter
+            // (strictly NaturalSort via ChapterRepository.getChapterPages + 00001.jpg zero-padding)
             val sharedDir = File(context.filesDir, SHARED_FILES_SUBDIR).apply { mkdirs() }
             pruneOldSharedArchives(sharedDir)
 
             val safeName = sanitizeTitle(chapter.title)
             val targetCbz = File(sharedDir, "$safeName-EN.cbz")
-            val tempCbz = File(sharedDir, "$safeName-EN.cbz.part")
 
-            var translatedCount = 0
-            ZipOutputStream(BufferedOutputStream(FileOutputStream(tempCbz))).use { zos ->
-                pages.forEachIndexed { idx, page ->
-                    ensureActive()
-                    onProgress(
-                        ExportProgress(
-                            status = "Packaging page ${idx + 1} of ${pages.size} for KomaVault…",
-                            currentPage = idx + 1,
-                            totalPages = pages.size
-                        )
-                    )
-                    val sourceFile = if (page.isTranslated) {
-                        translatedCount++
-                        page.translatedFile
-                    } else {
-                        page.originalFile
-                    }
-                    val ext = sourceFile.extension.lowercase(Locale.US).ifBlank { "jpg" }
-                    val entryName = String.format(Locale.US, "%04d.%s", idx + 1, ext)
-
-                    zos.putNextEntry(ZipEntry(entryName))
-                    FileInputStream(sourceFile).use { fis ->
-                        fis.copyTo(zos, bufferSize = 16 * 1024)
-                    }
-                    zos.closeEntry()
-                }
-                zos.finish()
+            val stats = ChapterExporter(context).exportChapterToCbz(
+                chapter = chapter,
+                targetFile = targetCbz,
+                statusPrefix = "Packaging page for KomaVault",
+                onProgress = onProgress
+            ).getOrElse { err ->
+                return@withContext KomaVaultOpenResult.Error(
+                    err.localizedMessage ?: "No pages found for \"${chapter.title}\"."
+                )
             }
-
-            if (targetCbz.exists()) targetCbz.delete()
-            if (!tempCbz.renameTo(targetCbz)) {
-                tempCbz.copyTo(targetCbz, overwrite = true)
-                tempCbz.delete()
-            }
+            val translatedCount = stats.translatedPages
+            val totalCount = stats.totalPages
 
             val contentUri = FileProvider.getUriForFile(
                 context,
@@ -182,7 +147,7 @@ object KomaVaultBridge {
                     return@withContext KomaVaultOpenResult.OpenedInKomaVault(
                         chapterTitle = chapter.title,
                         translatedPages = translatedCount,
-                        totalPages = pages.size
+                        totalPages = totalCount
                     )
                 }
             }
@@ -196,7 +161,7 @@ object KomaVaultBridge {
                 KomaVaultOpenResult.OpenedChooserFallback(
                     chapterTitle = chapter.title,
                     translatedPages = translatedCount,
-                    totalPages = pages.size
+                    totalPages = totalCount
                 )
             } else {
                 KomaVaultOpenResult.NotInstalled(chapter)

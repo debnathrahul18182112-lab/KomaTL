@@ -35,6 +35,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_SARVAM_API_KEY = "backup_sarvam_api_key"
         private const val KEY_OPENROUTER_API_KEY = "backup_openrouter_api_key"
         private const val KEY_OFFLINE_FALLBACK = "enable_offline_mlkit_fallback"
+        private const val KEY_OFFLINE_FALLBACK_MIGRATED_V221 = "offline_fallback_migrated_v221"
         private const val KEY_APP_THEME = "app_theme_preset"
     }
 
@@ -67,7 +68,14 @@ class SettingsRepository(context: Context) {
         val cloudflareApiToken = prefs.getString(KEY_CLOUDFLARE_API_TOKEN, "").orEmpty()
         val sarvamApiKey = prefs.getString(KEY_SARVAM_API_KEY, "").orEmpty()
         val openRouterApiKey = prefs.getString(KEY_OPENROUTER_API_KEY, "").orEmpty()
-        val enableOfflineFallback = prefs.getBoolean(KEY_OFFLINE_FALLBACK, true)
+        // Migrate existing users so Offline ML Kit auto-fallback is disabled by default (manual opt-in only)
+        if (!prefs.getBoolean(KEY_OFFLINE_FALLBACK_MIGRATED_V221, false)) {
+            prefs.edit()
+                .putBoolean(KEY_OFFLINE_FALLBACK, false)
+                .putBoolean(KEY_OFFLINE_FALLBACK_MIGRATED_V221, true)
+                .apply()
+        }
+        val enableOfflineFallback = prefs.getBoolean(KEY_OFFLINE_FALLBACK, false)
         val email = prefs.getString(KEY_SIGNED_IN_EMAIL, "").orEmpty()
         val displayName = prefs.getString(KEY_SIGNED_IN_NAME, "").orEmpty()
         val photoUrl = prefs.getString(KEY_SIGNED_IN_PHOTO, "").orEmpty()

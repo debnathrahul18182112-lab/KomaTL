@@ -14,10 +14,12 @@ import android.provider.MediaStore
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -99,6 +101,11 @@ sealed interface ExportResult {
     data class Error(val message: String) : ExportResult
 }
 
+data class PackagedCbzStats(
+    val totalPages: Int,
+    val translatedPages: Int
+)
+
 /**
  * Multi-format chapter exporter using standard Android APIs (ZipOutputStream, PdfDocument, MediaStore):
  * Supports .pdf, .cbz, .zip, and individual .jpg / .png / .webp gallery exports.
@@ -134,10 +141,93 @@ class ChapterExporter(private val context: Context) {
         onProgress: (ExportProgress) -> Unit = {}
     ): ExportResult = withContext(Dispatchers.IO) {
         when (format) {
-            ExportFormat.CBZ, ExportFormat.ZIP -> exportToArchive(chapter, format, outputUri, onProgress)
+            ExportFormat.CBZ -> exportChapterToCbz(chapter, outputUri, onProgress)
+            ExportFormat.ZIP -> exportToArchive(chapter, format, outputUri, onProgress)
             ExportFormat.PDF -> exportToPdf(chapter, outputUri, onProgress)
             ExportFormat.GALLERY_JPG, ExportFormat.GALLERY_PNG, ExportFormat.GALLERY_WEBP ->
                 exportToGallery(chapter, format, onProgress)
+        }
+    }
+
+    /**
+     * Exports a chapter directly to a user-selected .cbz document URI in exact NaturalSort reader
+     * order with 5-digit zero-padded zip entries (`00001.jpg`, `00002.jpg`, ...).
+     */
+    suspend fun exportChapterToCbz(
+        chapter: MangaChapter,
+        outputUri: Uri,
+        onProgress: (ExportProgress) -> Unit = {}
+    ): ExportResult = exportToArchive(chapter, ExportFormat.CBZ, outputUri, onProgress)
+
+    /**
+     * Packages a chapter into a local `.cbz` file (used by "Read in KomaVault" shared handoff)
+     * fetching pages strictly through `ChapterRepository.getChapterPages(chapter.id)` (NaturalSort)
+     * and writing sequential 5-digit zero-padded entries (`00001.jpg`, `00002.jpg`, ...).
+     */
+    suspend fun exportChapterToCbz(
+        chapter: MangaChapter,
+        targetFile: File,
+        statusPrefix: String = "Packaging page",
+        onProgress: (ExportProgress) -> Unit = {}
+    ): Result<PackagedCbzStats> = withContext(Dispatchers.IO) {
+        val tempFile = File(targetFile.parentFile, "${targetFile.name}.part")
+        try {
+            val repo = ChapterRepository(context)
+            val pages = repo.getChapterPages(chapter.id)
+            if (pages.isEmpty()) {
+                return@withContext Result.failure(
+                    IOException("No pages found for \"${chapter.title}\".")
+                )
+            }
+
+            targetFile.parentFile?.mkdirs()
+            var translatedCount = 0
+            ZipOutputStream(BufferedOutputStream(FileOutputStream(tempFile))).use { zos ->
+                pages.forEachIndexed { idx, page ->
+                    ensureActive()
+                    onProgress(
+                        ExportProgress(
+                            status = "$statusPrefix ${idx + 1} of ${pages.size}…",
+                            currentPage = idx + 1,
+                            totalPages = pages.size
+                        )
+                    )
+                    val sourceFile = if (page.isTranslated) {
+                        translatedCount++
+                        page.translatedFile
+                    } else {
+                        page.originalFile
+                    }
+                    val ext = sourceFile.extension.lowercase(Locale.US).ifBlank { "jpg" }
+                    val entryName = String.format(Locale.US, "%05d.%s", idx + 1, ext)
+
+                    zos.putNextEntry(ZipEntry(entryName))
+                    FileInputStream(sourceFile).use { fis ->
+                        fis.copyTo(zos, bufferSize = 16 * 1024)
+                    }
+                    zos.closeEntry()
+                }
+                zos.finish()
+            }
+
+            if (targetFile.exists()) targetFile.delete()
+            if (!tempFile.renameTo(targetFile)) {
+                tempFile.copyTo(targetFile, overwrite = true)
+                tempFile.delete()
+            }
+
+            Result.success(
+                PackagedCbzStats(
+                    totalPages = pages.size,
+                    translatedPages = translatedCount
+                )
+            )
+        } catch (e: CancellationException) {
+            runCatching { tempFile.delete() }
+            throw e
+        } catch (e: Exception) {
+            runCatching { tempFile.delete() }
+            Result.failure(e)
         }
     }
 
@@ -194,7 +284,7 @@ class ChapterExporter(private val context: Context) {
                     page.originalFile
                 }
 
-                val displayName = String.format(Locale.US, "%s_%04d.%s", folderName, idx + 1, format.extension)
+                val displayName = String.format(Locale.US, "%s_%05d.%s", folderName, idx + 1, format.extension)
                 val values = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
                     put(MediaStore.Images.Media.MIME_TYPE, format.mimeType)
@@ -290,7 +380,7 @@ class ChapterExporter(private val context: Context) {
                         page.originalFile
                     }
                     val ext = sourceFile.extension.lowercase(Locale.US).ifBlank { "jpg" }
-                    val entryName = String.format(Locale.US, "%04d.%s", idx + 1, ext)
+                    val entryName = String.format(Locale.US, "%05d.%s", idx + 1, ext)
 
                     zos.putNextEntry(ZipEntry(entryName))
                     FileInputStream(sourceFile).use { fis ->
