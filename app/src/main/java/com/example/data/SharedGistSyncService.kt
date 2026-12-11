@@ -117,7 +117,7 @@ class SharedGistSyncService {
 
             val requestBody = JSONObject().apply {
                 if (!isPatch) {
-                    put("description", "KomaVault & KomaTL Shared Private Cloud Sync")
+                    put("description", "Yomi & Kana Shared Private Cloud Sync")
                     put("public", false)
                 }
                 put("files", filesObj)
@@ -145,7 +145,7 @@ class SharedGistSyncService {
                 chaptersSynced = chapters.size,
                 preservedKomaVaultKeys = preservedExistingKeys,
                 message = if (isPatch) {
-                    "Merged KomaTL into shared Gist"
+                    "Merged Kana into shared Gist"
                 } else {
                     "Created shared private Gist backup"
                 }
@@ -241,7 +241,7 @@ class SharedGistSyncService {
             }
 
             if (!foundAnyJson) {
-                throw IOException("No KomaTL or KomaVault JSON files were found in this Gist.")
+                throw IOException("No Kana or Yomi JSON files were found in this Gist.")
             }
 
             SharedGistPullOutcome(

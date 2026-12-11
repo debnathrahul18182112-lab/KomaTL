@@ -112,8 +112,8 @@ class AppUpdateChecker {
         }
 
         val safeVersion = updateInfo.latestVersion.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val targetFile = File(updatesDir, "KomaTL-v$safeVersion.apk")
-        val tempFile = File(updatesDir, "KomaTL-v$safeVersion.apk.part")
+        val targetFile = File(updatesDir, "Kana-v$safeVersion.apk")
+        val tempFile = File(updatesDir, "Kana-v$safeVersion.apk.part")
 
         var lastError = "Could not download the update package."
 
@@ -326,7 +326,7 @@ class AppUpdateChecker {
 
     private fun buildDirectReleaseApkUrl(version: String): String {
         val clean = version.trim().removePrefix("v")
-        return "https://github.com/$REPO_SLUG/releases/download/v$clean/KomaTL-v$clean.apk"
+        return "https://github.com/$REPO_SLUG/releases/download/v$clean/Kana-v$clean.apk"
     }
 
     private fun evaluateUpdate(

@@ -27,7 +27,7 @@ class OpenRouterVisionTranslator(
     companion object {
         private const val ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
         private const val REFERER = "https://github.com/debnathrahul18182112-lab/KomaTL"
-        private const val APP_TITLE = "KomaTL"
+        private const val APP_TITLE = "Kana"
         private val OPENROUTER_MODELS = listOf(
             "openrouter/free",
             "google/gemma-4-26b-a4b-it:free"

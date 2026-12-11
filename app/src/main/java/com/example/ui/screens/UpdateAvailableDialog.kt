@@ -636,6 +636,6 @@ private fun parseReleaseNotesBullets(rawNotes: String): List<String> {
         .filter { it.isNotEmpty() }
 
     return cleaned.ifEmpty {
-        listOf("A newer release of KomaTL is ready to download and install right inside the app.")
+        listOf("A newer release of Kana is ready to download and install right inside the app.")
     }
 }

@@ -1,7 +1,7 @@
 {
-  "latestVersion": "2.2.1",
-  "latestVersionCode": 18,
-  "releaseNotes": "- Guaranteed 100% exact NaturalSort reader page order across both Export .cbz and Read in KomaVault handoffs with sequential 5-digit zero-padded filenames (00001.jpg, 00002.jpg, ...)\n- Removed Offline ML Kit from Auto Fallback Chain so chapters only fall back across real LLM engines (Gemini → GroqCloud → Cloudflare Workers AI → Sarvam.ai → OpenRouter Vision)\n- Defaulted and migrated offline fallback to disabled so Offline ML Kit is strictly manual opt-in via Engine Mode",
-  "apkUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v2.2.1/KomaTL-v2.2.1.apk",
-  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v2.2.1/KomaTL-v2.2.1.apk"
+  "latestVersion": "2.3.0",
+  "latestVersionCode": 19,
+  "releaseNotes": "- Rebranded KomaTL to Kana and updated all companion reader and sync labels to Yomi with 100% seamless in-place updates (zero data loss)\n- Preserved existing package ID, saved chapters, API keys, and full 2-way Yomi chapter handoff and shared GitHub Gist sync\n- Published signed release packages as Kana-v2.3.0.apk and Kana-latest.apk",
+  "apkUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v2.3.0/Kana-v2.3.0.apk",
+  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v2.3.0/Kana-v2.3.0.apk"
 }

@@ -130,7 +130,7 @@ fun KomaVaultInstallDialog(
             try {
                 context.startActivity(KomaVaultBridge.createUnknownSourcesIntent(context))
             } catch (_: Exception) {
-                errorMessage = "Enable \"Install unknown apps\" for KomaTL in Android Settings."
+                errorMessage = "Enable \"Install unknown apps\" for Kana in Android Settings."
             }
         }
     }

@@ -112,7 +112,7 @@ object KomaVaultBridge {
             val stats = ChapterExporter(context).exportChapterToCbz(
                 chapter = chapter,
                 targetFile = targetCbz,
-                statusPrefix = "Packaging page for KomaVault",
+                statusPrefix = "Packaging page for Yomi",
                 onProgress = onProgress
             ).getOrElse { err ->
                 return@withContext KomaVaultOpenResult.Error(
@@ -170,7 +170,7 @@ object KomaVaultBridge {
             throw e
         } catch (e: Exception) {
             KomaVaultOpenResult.Error(
-                "Could not open in KomaVault: ${e.localizedMessage ?: "Unexpected error"}"
+                "Could not open in Yomi: ${e.localizedMessage ?: "Unexpected error"}"
             )
         }
     }
@@ -255,13 +255,16 @@ object KomaVaultBridge {
         context: Context,
         onProgress: (ApkDownloadProgress) -> Unit
     ): ApkDownloadResult = withContext(Dispatchers.IO) {
-        val candidateUrls = mutableListOf(KOMAVAULT_DIRECT_APK_URL)
+        val candidateUrls = mutableListOf(
+            "https://github.com/$KOMAVAULT_REPO_SLUG/releases/latest/download/Yomi-latest.apk",
+            KOMAVAULT_DIRECT_APK_URL
+        )
 
         val updatesDir = File(context.cacheDir, UPDATES_CACHE_SUBDIR).apply { mkdirs() }
-        val targetFile = File(updatesDir, "KomaVault-latest.apk")
-        val tempFile = File(updatesDir, "KomaVault-latest.apk.part")
+        val targetFile = File(updatesDir, "Yomi-latest.apk")
+        val tempFile = File(updatesDir, "Yomi-latest.apk.part")
 
-        var lastError = "Could not download KomaVault APK."
+        var lastError = "Could not download Yomi APK."
         var triedDynamicLookup = false
         var idx = 0
 
@@ -418,7 +421,7 @@ object KomaVaultBridge {
                         ?: return@withContext "Download server returned an empty redirect."
                     redirects++
                     if (redirects > MAX_REDIRECTS) {
-                        return@withContext "Too many redirects while downloading KomaVault."
+                        return@withContext "Too many redirects while downloading Yomi."
                     }
                     currentUrl = URL(URL(currentUrl), location).toString()
                     continue
@@ -426,7 +429,7 @@ object KomaVaultBridge {
 
                 if (code !in 200..299) {
                     return@withContext if (code == 404) {
-                        "KomaVault release APK was not found (HTTP 404). Try GitHub Releases below."
+                        "Yomi release APK was not found (HTTP 404). Try GitHub Releases below."
                     } else {
                         "Download failed (HTTP $code)."
                     }
@@ -535,6 +538,6 @@ object KomaVaultBridge {
             .replace(Regex("\\s+"), " ")
             .trim()
             .take(64)
-            .ifBlank { "KomaTL_Chapter" }
+            .ifBlank { "Kana_Chapter" }
     }
 }

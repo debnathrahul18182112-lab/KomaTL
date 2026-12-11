@@ -147,14 +147,14 @@ fun ExportFormatBottomSheet(
 
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Read in KomaVault",
+                                text = "Read in Yomi",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 fontWeight = FontWeight.Bold
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "Open directly in your KomaVault companion reader (or install it in-app)",
+                                text = "Open directly in your Yomi companion reader (or install it in-app)",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

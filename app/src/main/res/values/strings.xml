@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">KomaTL</string>
+    <string name="app_name">Kana</string>
 
     <!-- Bottom Navigation -->
     <string name="nav_library">Library</string>
@@ -121,7 +121,7 @@
     <string name="settings_update_downloading">Downloading update…</string>
     <string name="settings_update_install_now">Install Update</string>
     <string name="settings_update_allow_install">Allow &amp; Install</string>
-    <string name="settings_update_permission_hint">Enable \"Install unknown apps\" once for KomaTL to complete the in-app update.</string>
+    <string name="settings_update_permission_hint">Enable \"Install unknown apps\" once for Kana to complete the in-app update.</string>
     <string name="settings_update_later">Later</string>
 
     <string name="settings_about_section">About</string>
@@ -140,22 +140,22 @@
     <string name="cd_chapter_cover">Chapter cover artwork</string>
     <string name="cd_empty_library_art">Floating manga panels illustration</string>
 
-    <!-- KomaVault Companion Reader -->
-    <string name="komavault_read_button">Read in KomaVault</string>
-    <string name="komavault_short_label">KomaVault</string>
-    <string name="komavault_install_title">Install KomaVault</string>
-    <string name="komavault_installed_title">KomaVault Ready</string>
+    <!-- Yomi Companion Reader -->
+    <string name="komavault_read_button">Read in Yomi</string>
+    <string name="komavault_short_label">Yomi</string>
+    <string name="komavault_install_title">Install Yomi</string>
+    <string name="komavault_installed_title">Yomi Ready</string>
     <string name="komavault_companion_badge">Official Companion Manga Reader</string>
-    <string name="komavault_install_desc">KomaVault is not installed on this device yet. Install KomaVault directly to open and read your translated chapters with smooth webtoon scrolling, RTL/LTR paged reading, and offline library sync.</string>
-    <string name="komavault_installed_desc">KomaVault is now installed! Tap below to open \"%1$s\" directly inside KomaVault.</string>
-    <string name="komavault_install_cta">Install KomaVault</string>
+    <string name="komavault_install_desc">Yomi is not installed on this device yet. Install Yomi directly to open and read your translated chapters with smooth webtoon scrolling, RTL/LTR paged reading, and offline library sync.</string>
+    <string name="komavault_installed_desc">Yomi is now installed! Tap below to open \"%1$s\" directly inside Yomi.</string>
+    <string name="komavault_install_cta">Install Yomi</string>
     <string name="komavault_install_ready">Tap to Install APK</string>
-    <string name="komavault_downloading">Downloading KomaVault…</string>
-    <string name="komavault_read_now">Open in KomaVault</string>
+    <string name="komavault_downloading">Downloading Yomi…</string>
+    <string name="komavault_read_now">Open in Yomi</string>
     <string name="komavault_github_fallback">GitHub Releases</string>
-    <string name="komavault_permission_hint">Enable \"Install unknown apps\" once for KomaTL so Android can install KomaVault.</string>
-    <string name="komavault_opening_title">Opening in KomaVault…</string>
-    <string name="cd_open_in_komavault">Read chapter in KomaVault</string>
+    <string name="komavault_permission_hint">Enable \"Install unknown apps\" once for Kana so Android can install Yomi.</string>
+    <string name="komavault_opening_title">Opening in Yomi…</string>
+    <string name="cd_open_in_komavault">Read chapter in Yomi</string>
 
     <!-- Background Translation Notifications -->
     <string name="notif_channel_progress_name">Manga Translation Progress</string>
@@ -175,14 +175,14 @@
     <string name="notif_translation_paused_generic">Translation paused — tap to resume</string>
     <string name="notif_translation_error_title">Translation Paused</string>
 
-    <!-- Account & Cross-App Sync (Shared with KomaVault) -->
-    <string name="settings_account_sync">Account &amp; KomaVault Sync</string>
-    <string name="settings_account_sync_desc">Sign in with the same Google account used in KomaVault to keep both apps linked.</string>
+    <!-- Account & Cross-App Sync (Shared with Yomi) -->
+    <string name="settings_account_sync">Account &amp; Yomi Sync</string>
+    <string name="settings_account_sync_desc">Sign in with the same Google account used in Yomi to keep both apps linked.</string>
     <string name="settings_google_signin">Sign in with Google</string>
     <string name="settings_google_signout">Sign Out</string>
     <string name="settings_sync_now">Sync Now</string>
     <string name="settings_gist_sync">Shared Cloud Sync (GitHub Gist)</string>
-    <string name="settings_gist_sync_desc">Use the exact same GitHub Token &amp; Private Gist ID as KomaVault — both apps sync cleanly inside one shared Gist.</string>
+    <string name="settings_gist_sync_desc">Use the exact same GitHub Token &amp; Private Gist ID as Yomi — both apps sync cleanly inside one shared Gist.</string>
     <string name="settings_gist_token_label">GitHub Personal Access Token (gist scope)</string>
     <string name="settings_gist_id_label">Shared Private Gist ID (blank to create)</string>
     <string name="settings_gist_save">Save</string>
@@ -231,7 +231,7 @@
     <string name="settings_theme_section">App Theme</string>
     <string name="settings_theme_subtitle">Switch smoothly between curated dark palettes crafted for manga reading.</string>
     <string name="settings_update_ready_title">Update Ready</string>
-    <string name="settings_update_ready_subtitle">A newer version of KomaTL is ready to install.</string>
+    <string name="settings_update_ready_subtitle">A newer version of Kana is ready to install.</string>
     <string name="settings_update_inplace_badge">In-place • Keeps all data</string>
     <string name="settings_update_whats_new">WHAT\'S NEW</string>
     <string name="settings_update_downloading_short">Downloading…</string>

@@ -317,8 +317,8 @@ fun GoogleAccountSyncCard(
             TextButton(
                 onClick = {
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    cm?.setPrimaryClip(ClipData.newPlainText("KomaTL SHA-1", fingerprints.sha1))
-                    Toast.makeText(context, "Copied KomaTL SHA-1 fingerprint", Toast.LENGTH_SHORT).show()
+                    cm?.setPrimaryClip(ClipData.newPlainText("Kana SHA-1", fingerprints.sha1))
+                    Toast.makeText(context, "Copied Kana SHA-1 fingerprint", Toast.LENGTH_SHORT).show()
                 },
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                 modifier = Modifier.testTag("settings_copy_sha1_button")

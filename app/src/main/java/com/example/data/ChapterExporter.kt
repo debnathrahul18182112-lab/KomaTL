@@ -60,7 +60,7 @@ enum class ExportFormat(
     ),
     GALLERY_JPG(
         displayTitle = "JPG Images (Gallery)",
-        description = "Save every page as crisp .jpg files to Pictures/KomaTL",
+        description = "Save every page as crisp .jpg files to Pictures/Kana",
         badge = "JPG",
         extension = "jpg",
         mimeType = "image/jpeg",
@@ -68,7 +68,7 @@ enum class ExportFormat(
     ),
     GALLERY_PNG(
         displayTitle = "PNG Images (Gallery)",
-        description = "Save every page as lossless .png files to Pictures/KomaTL",
+        description = "Save every page as lossless .png files to Pictures/Kana",
         badge = "PNG",
         extension = "png",
         mimeType = "image/png",
@@ -76,7 +76,7 @@ enum class ExportFormat(
     ),
     GALLERY_WEBP(
         displayTitle = "WebP Images (Gallery)",
-        description = "Save every page as compact .webp files to Pictures/KomaTL",
+        description = "Save every page as compact .webp files to Pictures/Kana",
         badge = "WEBP",
         extension = "webp",
         mimeType = "image/webp",
@@ -130,7 +130,7 @@ class ChapterExporter(private val context: Context) {
                 .replace(Regex("\\s+"), " ")
                 .trim()
                 .take(64)
-                .ifBlank { "KomaTL_Chapter" }
+                .ifBlank { "Kana_Chapter" }
         }
     }
 
@@ -244,7 +244,7 @@ class ChapterExporter(private val context: Context) {
             }
 
             val folderName = sanitizeFolderOrFileName(chapter.title)
-            val relativePath = "${Environment.DIRECTORY_PICTURES}/KomaTL/$folderName"
+            val relativePath = "${Environment.DIRECTORY_PICTURES}/Kana/$folderName"
             val resolver = context.contentResolver
             var translatedCount = 0
 
@@ -336,7 +336,7 @@ class ChapterExporter(private val context: Context) {
                 format = format,
                 totalPackaged = pages.size,
                 translatedPackaged = translatedCount,
-                destinationHint = "Saved to Pictures/KomaTL/$folderName"
+                destinationHint = "Saved to Pictures/Kana/$folderName"
             )
         } catch (e: Exception) {
             ExportResult.Error(
