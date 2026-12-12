@@ -1,7 +1,7 @@
 {
-  "latestVersion": "2.3.0",
-  "latestVersionCode": 19,
-  "releaseNotes": "- Rebranded KomaTL to Kana and updated all companion reader and sync labels to Yomi with 100% seamless in-place updates (zero data loss)\n- Preserved existing package ID, saved chapters, API keys, and full 2-way Yomi chapter handoff and shared GitHub Gist sync\n- Published signed release packages as Kana-v2.3.0.apk and Kana-latest.apk",
-  "apkUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v2.3.0/Kana-v2.3.0.apk",
-  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v2.3.0/Kana-v2.3.0.apk"
+  "latestVersion": "2.4.1",
+  "latestVersionCode": 21,
+  "releaseNotes": "- Completely removed Offline ML Kit translation dependency and settings UI for a smaller APK and pure cloud AI quality (Gemini → GroqCloud → Cloudflare Workers AI → Sarvam.ai → OpenRouter Vision)\n- Kept on-device ML Kit Japanese & Latin OCR 100% intact for speech bubble detection and EN → Colored Merge\n- Cleaned up foreground notification fallback labels and automatic legacy engine-mode migration to Auto Fallback Chain",
+  "apkUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v2.4.1/Kana-v2.4.1.apk",
+  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v2.4.1/Kana-v2.4.1.apk"
 }

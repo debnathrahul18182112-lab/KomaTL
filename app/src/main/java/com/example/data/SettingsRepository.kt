@@ -34,8 +34,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_CLOUDFLARE_API_TOKEN = "backup_cloudflare_api_token"
         private const val KEY_SARVAM_API_KEY = "backup_sarvam_api_key"
         private const val KEY_OPENROUTER_API_KEY = "backup_openrouter_api_key"
-        private const val KEY_OFFLINE_FALLBACK = "enable_offline_mlkit_fallback"
-        private const val KEY_OFFLINE_FALLBACK_MIGRATED_V221 = "offline_fallback_migrated_v221"
+        private const val KEY_CHARACTER_GLOSSARY = "character_gender_glossary"
         private const val KEY_APP_THEME = "app_theme_preset"
     }
 
@@ -61,21 +60,21 @@ class SettingsRepository(context: Context) {
 
         val translateSfx = prefs.getBoolean(KEY_TRANSLATE_SFX, true)
         val autoRetry = prefs.getBoolean(KEY_AUTO_RETRY_429, true)
-        val engineMode = TranslationEngineMode.fromStored(prefs.getString(KEY_ENGINE_MODE, null))
+        val rawEngineMode = prefs.getString(KEY_ENGINE_MODE, null)
+        val engineMode = TranslationEngineMode.fromStored(rawEngineMode)
+        if (!rawEngineMode.isNullOrBlank() &&
+            (rawEngineMode.equals("offline_mlkit", ignoreCase = true) ||
+                rawEngineMode.equals("OFFLINE_MLKIT", ignoreCase = true))
+        ) {
+            prefs.edit().putString(KEY_ENGINE_MODE, TranslationEngineMode.AUTO_CHAIN.id).apply()
+        }
         val themePreset = AppThemePreset.fromStored(prefs.getString(KEY_APP_THEME, null))
         val groqApiKey = prefs.getString(KEY_GROQ_API_KEY, "").orEmpty()
         val cloudflareAccountId = prefs.getString(KEY_CLOUDFLARE_ACCOUNT_ID, "").orEmpty()
         val cloudflareApiToken = prefs.getString(KEY_CLOUDFLARE_API_TOKEN, "").orEmpty()
         val sarvamApiKey = prefs.getString(KEY_SARVAM_API_KEY, "").orEmpty()
         val openRouterApiKey = prefs.getString(KEY_OPENROUTER_API_KEY, "").orEmpty()
-        // Migrate existing users so Offline ML Kit auto-fallback is disabled by default (manual opt-in only)
-        if (!prefs.getBoolean(KEY_OFFLINE_FALLBACK_MIGRATED_V221, false)) {
-            prefs.edit()
-                .putBoolean(KEY_OFFLINE_FALLBACK, false)
-                .putBoolean(KEY_OFFLINE_FALLBACK_MIGRATED_V221, true)
-                .apply()
-        }
-        val enableOfflineFallback = prefs.getBoolean(KEY_OFFLINE_FALLBACK, false)
+        val characterGlossary = prefs.getString(KEY_CHARACTER_GLOSSARY, "").orEmpty()
         val email = prefs.getString(KEY_SIGNED_IN_EMAIL, "").orEmpty()
         val displayName = prefs.getString(KEY_SIGNED_IN_NAME, "").orEmpty()
         val photoUrl = prefs.getString(KEY_SIGNED_IN_PHOTO, "").orEmpty()
@@ -94,7 +93,7 @@ class SettingsRepository(context: Context) {
             cloudflareApiToken = cloudflareApiToken,
             sarvamApiKey = sarvamApiKey,
             openRouterApiKey = openRouterApiKey,
-            enableOfflineFallback = enableOfflineFallback,
+            characterGlossary = characterGlossary,
             translateSfx = translateSfx,
             autoRetryRateLimit = autoRetry,
             signedInEmail = email,
@@ -206,8 +205,8 @@ class SettingsRepository(context: Context) {
         return loadSettings()
     }
 
-    fun updateOfflineFallback(enabled: Boolean): AppSettings {
-        prefs.edit().putBoolean(KEY_OFFLINE_FALLBACK, enabled).apply()
+    fun updateCharacterGlossary(glossary: String): AppSettings {
+        prefs.edit().putString(KEY_CHARACTER_GLOSSARY, glossary.trim()).apply()
         return loadSettings()
     }
 

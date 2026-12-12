@@ -131,11 +131,6 @@ enum class TranslationEngineMode(
         id = "openrouter_vision",
         title = "OpenRouter Free Vision",
         description = "OpenRouter Free Vision"
-    ),
-    OFFLINE_MLKIT(
-        id = "offline_mlkit",
-        title = "100% Offline ML Kit",
-        description = "100% Offline ML Kit (Unlimited, No API Key)"
     );
 
     companion object {
@@ -194,7 +189,7 @@ data class AppSettings(
     val cloudflareApiToken: String = "",
     val sarvamApiKey: String = "",
     val openRouterApiKey: String = "",
-    val enableOfflineFallback: Boolean = false,
+    val characterGlossary: String = "",
     val translateSfx: Boolean = true,
     val autoRetryRateLimit: Boolean = true,
     val signedInEmail: String = "",
@@ -235,7 +230,6 @@ data class AppSettings(
             TranslationEngineMode.CLOUDFLARE_OCR -> hasCloudflareConfig
             TranslationEngineMode.SARVAM_OCR -> hasSarvamKey
             TranslationEngineMode.OPENROUTER_VISION -> hasOpenRouterKey
-            TranslationEngineMode.OFFLINE_MLKIT -> true
         }
 
     val missingEngineRequirementMessage: String
@@ -251,8 +245,7 @@ data class AppSettings(
             TranslationEngineMode.OPENROUTER_VISION ->
                 "Add a free OpenRouter API key (sk-or-...) in Settings to use OpenRouter Vision."
             TranslationEngineMode.AUTO_CHAIN ->
-                "Add at least one cloud API key (Gemini, Groq, Cloudflare, Sarvam.ai, or OpenRouter) in Settings — or choose 100% Offline ML Kit manually."
-            TranslationEngineMode.OFFLINE_MLKIT -> ""
+                "Add at least one cloud API key (Gemini, Groq, Cloudflare, Sarvam.ai, or OpenRouter) in Settings to start translating."
         }
 
     val activeEngineHeaderSummary: String
@@ -276,7 +269,6 @@ data class AppSettings(
             TranslationEngineMode.CLOUDFLARE_OCR -> "Cloudflare Workers AI (10K Neurons/day Free)"
             TranslationEngineMode.SARVAM_OCR -> "Sarvam.ai • Gemma 4 OCR + LLM"
             TranslationEngineMode.OPENROUTER_VISION -> "OpenRouter Free Vision"
-            TranslationEngineMode.OFFLINE_MLKIT -> "100% Offline ML Kit (JA → EN)"
         }
 
     val isGoogleSignedIn: Boolean

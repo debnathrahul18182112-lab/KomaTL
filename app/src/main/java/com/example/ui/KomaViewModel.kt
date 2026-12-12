@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.AppSettings
 import com.example.data.AppThemePreset
 import com.example.data.ChapterExporter
@@ -25,9 +26,15 @@ import com.example.data.ModelPreset
 import com.example.data.SettingsRepository
 import com.example.data.SharedGistSyncService
 import com.example.data.TranslationEngineMode
+import com.example.translation.ColorMergeEngine
+import com.example.translation.ColorMergeEvent
+import com.example.translation.ColorMergeState
 import com.example.translation.QueueEngineEvent
 import com.example.translation.QueueEngineState
 import com.example.translation.TranslationQueueManager
+import com.example.update.AppUpdateChecker
+import com.example.update.AppUpdateInfo
+import com.example.update.UpdateCheckResult
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -42,6 +49,12 @@ data class KomaUiState(
     val queuedChapterIds: List<String> = emptyList(),
     val settings: AppSettings = AppSettings(),
     val queueEngine: QueueEngineState = QueueEngineState(),
+    val colorMerge: ColorMergeState = ColorMergeState(),
+    val isCheckingUpdates: Boolean = false,
+    val availableUpdate: AppUpdateInfo? = null,
+    val showUpdateDialog: Boolean = false,
+    val updateStatusText: String? = null,
+    val updateStatusIsError: Boolean = false,
     val importProgress: ImportProgress? = null,
     val exportProgress: ExportProgress? = null,
     val komaVaultProgress: ExportProgress? = null,
@@ -87,6 +100,12 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
     private val mangaImporter = MangaImporter(appContext)
     private val chapterExporter = ChapterExporter(appContext)
     private val sharedGistSync = SharedGistSyncService()
+    private val appUpdateChecker = AppUpdateChecker()
+
+    // In-memory session update check throttling & dismissal tracking
+    private var lastUpdateCheckTimeMs: Long = 0L
+    private var dismissedVersionCode: Int? = null
+    private var dismissedVersionName: String? = null
 
     private val _uiState = MutableStateFlow(
         KomaUiState(settings = settingsRepository.loadSettings())
@@ -132,6 +151,35 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
 
                     QueueEngineEvent.ChapterProgressChanged -> {
                         refreshChaptersAndReader()
+                    }
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            ColorMergeEngine.state.collect { mergeState ->
+                _uiState.update { it.copy(colorMerge = mergeState) }
+            }
+        }
+
+        viewModelScope.launch {
+            ColorMergeEngine.events.collect { event ->
+                when (event) {
+                    is ColorMergeEvent.Message -> {
+                        _events.emit(KomaUiEvent.ShowSnackbar(event.text))
+                    }
+
+                    ColorMergeEvent.ProgressChanged -> {
+                        refreshChaptersAndReader()
+                    }
+
+                    is ColorMergeEvent.Completed -> {
+                        refreshChaptersAndReader()
+                        _events.emit(
+                            KomaUiEvent.ShowSnackbar(
+                                "Color merge complete: \"${event.coloredChapterTitle}\" (${event.mergedPages}/${event.totalPages} pages)"
+                            )
+                        )
                     }
                 }
             }
@@ -194,6 +242,131 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cancelActiveTranslation() {
         TranslationQueueManager.cancel()
+    }
+
+    fun startColorMerge(
+        enChapter: MangaChapter,
+        coloredChapter: MangaChapter,
+        pageOffset: Int,
+        useAiSmartMatch: Boolean
+    ) {
+        val currentSettings = settingsRepository.loadSettings()
+        ColorMergeEngine.startMerge(
+            context = appContext,
+            enChapter = enChapter,
+            coloredChapter = coloredChapter,
+            pageOffset = pageOffset,
+            useAiSmartMatch = useAiSmartMatch,
+            settings = currentSettings
+        )
+    }
+
+    fun cancelColorMerge() {
+        ColorMergeEngine.cancel()
+    }
+
+    fun resetColorMergeBanner() {
+        ColorMergeEngine.resetCompletedBanner()
+    }
+
+    fun checkForUpdates(isManual: Boolean = false) {
+        if (_uiState.value.isCheckingUpdates) return
+        val now = System.currentTimeMillis()
+        if (!isManual && lastUpdateCheckTimeMs > 0L && (now - lastUpdateCheckTimeMs) < 30L * 60L * 1000L) {
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isCheckingUpdates = true,
+                    updateStatusText = if (isManual) null else it.updateStatusText,
+                    updateStatusIsError = if (isManual) false else it.updateStatusIsError
+                )
+            }
+
+            val result = appUpdateChecker.checkForUpdates()
+            lastUpdateCheckTimeMs = System.currentTimeMillis()
+
+            when (result) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    val info = result.info
+                    val isDismissedForSession = !isManual && (
+                        (dismissedVersionCode != null && info.latestVersionCode > 0 && info.latestVersionCode == dismissedVersionCode) ||
+                            (dismissedVersionName != null && info.latestVersion == dismissedVersionName)
+                        )
+                    _uiState.update {
+                        it.copy(
+                            isCheckingUpdates = false,
+                            availableUpdate = info,
+                            showUpdateDialog = isManual || !isDismissedForSession,
+                            updateStatusText = "New release v${info.latestVersion} ready to install in-app",
+                            updateStatusIsError = false
+                        )
+                    }
+                }
+
+                is UpdateCheckResult.UpToDate -> {
+                    if (isManual) {
+                        val upToDateMsg = "You're on the latest version (v${BuildConfig.VERSION_NAME})"
+                        _uiState.update {
+                            it.copy(
+                                isCheckingUpdates = false,
+                                availableUpdate = null,
+                                showUpdateDialog = false,
+                                updateStatusText = upToDateMsg,
+                                updateStatusIsError = false
+                            )
+                        }
+                        _events.emit(KomaUiEvent.ShowSnackbar(upToDateMsg))
+                    } else {
+                        _uiState.update { it.copy(isCheckingUpdates = false) }
+                    }
+                }
+
+                is UpdateCheckResult.Error -> {
+                    if (isManual) {
+                        _uiState.update {
+                            it.copy(
+                                isCheckingUpdates = false,
+                                updateStatusText = result.message,
+                                updateStatusIsError = true
+                            )
+                        }
+                    } else {
+                        _uiState.update { it.copy(isCheckingUpdates = false) }
+                    }
+                }
+            }
+        }
+    }
+
+    fun checkForUpdatesOnResumeIfStale() {
+        val now = System.currentTimeMillis()
+        if (lastUpdateCheckTimeMs > 0L && (now - lastUpdateCheckTimeMs) >= 30L * 60L * 1000L) {
+            checkForUpdates(isManual = false)
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        val current = _uiState.value.availableUpdate
+        if (current != null) {
+            if (current.latestVersionCode > 0) {
+                dismissedVersionCode = current.latestVersionCode
+            }
+            dismissedVersionName = current.latestVersion
+        }
+        _uiState.update { it.copy(showUpdateDialog = false) }
+    }
+
+    fun markUpdateInstallerOpened(message: String) {
+        _uiState.update {
+            it.copy(
+                showUpdateDialog = false,
+                updateStatusText = message,
+                updateStatusIsError = false
+            )
+        }
     }
 
     fun retranslatePage(chapter: MangaChapter, pageIndex: Int) {
@@ -306,14 +479,17 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(incomingImportedChapter = null) }
     }
 
-    fun importDocument(uri: Uri) {
+    fun importDocument(
+        uri: Uri,
+        onImported: ((MangaChapter) -> Unit)? = null
+    ) {
         if (_uiState.value.importProgress != null) return
         viewModelScope.launch {
             _uiState.update { it.copy(importProgress = ImportProgress("Preparing import…")) }
             val result = mangaImporter.importDocument(uri) { progress ->
                 _uiState.update { it.copy(importProgress = progress) }
             }
-            handleImportResult(result, fromExternalIntent = false)
+            handleImportResult(result, fromExternalIntent = false, onImported = onImported)
         }
     }
 
@@ -346,7 +522,8 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun handleImportResult(
         result: ImportResult,
-        fromExternalIntent: Boolean = false
+        fromExternalIntent: Boolean = false,
+        onImported: ((MangaChapter) -> Unit)? = null
     ) {
         when (result) {
             is ImportResult.Success -> {
@@ -359,6 +536,7 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
                         incomingImportedChapter = if (fromExternalIntent) result.chapter else it.incomingImportedChapter
                     )
                 }
+                onImported?.invoke(result.chapter)
                 _events.emit(
                     KomaUiEvent.ShowSnackbar(
                         "Imported \"${result.chapter.title}\" (${result.chapter.totalPages} pages)"
@@ -551,10 +729,18 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setOfflineFallbackEnabled(enabled: Boolean) {
-        val updated = settingsRepository.updateOfflineFallback(enabled)
-        TranslationQueueManager.clearError()
+    fun updateCharacterGlossary(glossary: String) {
+        val cleaned = glossary.trim()
+        val updated = settingsRepository.updateCharacterGlossary(cleaned)
         _uiState.update { it.copy(settings = updated) }
+        viewModelScope.launch {
+            val msg = if (cleaned.isEmpty()) {
+                "Character glossary cleared"
+            } else {
+                "Character glossary saved locally"
+            }
+            _events.emit(KomaUiEvent.ShowSnackbar(msg))
+        }
     }
 
     fun selectThemePreset(preset: AppThemePreset) {

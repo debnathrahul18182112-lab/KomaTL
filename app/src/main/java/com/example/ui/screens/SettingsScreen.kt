@@ -1,12 +1,9 @@
 package com.example.ui.screens
 
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -31,9 +28,9 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
@@ -52,7 +49,6 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
@@ -64,6 +60,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -73,8 +70,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -98,6 +93,7 @@ import com.example.translation.GeminiMangaTranslator
 import com.example.translation.ModelDiscoveryResult
 import com.example.ui.theme.AuroraTeal
 import com.example.ui.theme.CoralError
+import com.example.ui.theme.EmeraldContainer
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.GlassBorderBright
 import com.example.ui.theme.GlassBorderSubtle
@@ -107,14 +103,6 @@ import com.example.ui.theme.GlassSurfaceElevated
 import com.example.ui.theme.GlassSurfaceHighest
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.glassBorderBrush
-import com.example.update.ApkDownloadProgress
-import com.example.update.ApkDownloadResult
-import com.example.update.AppUpdateChecker
-import com.example.update.AppUpdateInfo
-import com.example.update.UpdateCheckResult
-import java.io.File
-import java.util.Locale
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 private const val AI_STUDIO_API_KEY_URL = "https://aistudio.google.com/apikey"
@@ -124,6 +112,10 @@ private const val AI_STUDIO_API_KEY_URL = "https://aistudio.google.com/apikey"
 fun SettingsScreen(
     settings: AppSettings,
     isSyncing: Boolean,
+    isCheckingUpdates: Boolean,
+    updateStatusText: String?,
+    updateStatusIsError: Boolean,
+    onCheckForUpdates: () -> Unit,
     onSignInGoogle: () -> Unit,
     onSyncNow: () -> Unit,
     onSignOutGoogle: () -> Unit,
@@ -142,7 +134,7 @@ fun SettingsScreen(
     onSaveCloudflareConfig: (accountId: String, apiToken: String) -> Unit,
     onSaveSarvamApiKey: (String) -> Unit,
     onSaveOpenRouterApiKey: (String) -> Unit,
-    onOfflineFallbackChange: (Boolean) -> Unit,
+    onSaveCharacterGlossary: (String) -> Unit,
     onTranslateSfxChange: (Boolean) -> Unit,
     onAutoRetryChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
@@ -150,7 +142,6 @@ fun SettingsScreen(
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
-    val updateChecker = remember { AppUpdateChecker() }
     val translator = remember { GeminiMangaTranslator() }
 
     var showAddKeyDialog by remember { mutableStateOf(false) }
@@ -160,60 +151,15 @@ fun SettingsScreen(
     var discoveredModels by remember { mutableStateOf<List<DiscoveredModel>>(emptyList()) }
     var modelDiscoveryNote by remember { mutableStateOf<String?>(null) }
     var modelDiscoveryIsError by remember { mutableStateOf(false) }
+    var glossaryDraft by remember { mutableStateOf(settings.characterGlossary) }
 
-    // Live in-app update state (zero Chrome/GitHub redirect!)
-    var isCheckingUpdates by remember { mutableStateOf(false) }
-    var updateStatusText by remember { mutableStateOf<String?>(null) }
-    var updateStatusIsError by remember { mutableStateOf(false) }
-    var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
-    var isDownloadingApk by remember { mutableStateOf(false) }
-    var apkDownloadProgress by remember { mutableStateOf<ApkDownloadProgress?>(null) }
-    var downloadedApkFile by remember { mutableStateOf<File?>(null) }
-    var needsInstallPermission by remember { mutableStateOf(false) }
-    var updateDialogError by remember { mutableStateOf<String?>(null) }
-    var downloadJob by remember { mutableStateOf<Job?>(null) }
+    LaunchedEffect(settings.characterGlossary) {
+        if (glossaryDraft != settings.characterGlossary) {
+            glossaryDraft = settings.characterGlossary
+        }
+    }
 
     val revealedKeys = remember { mutableStateMapOf<String, Boolean>() }
-
-    // Automatically launches Android Package Installer the moment user grants "Install unknown apps"
-    val unknownSourcesLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) {
-        val apk = downloadedApkFile
-        if (apk != null && apk.exists()) {
-            if (updateChecker.canRequestPackageInstalls(context)) {
-                needsInstallPermission = false
-                val launched = updateChecker.launchApkInstaller(context, apk)
-                if (launched) {
-                    availableUpdate = null
-                    updateStatusText = "Installer opened for update."
-                    updateStatusIsError = false
-                } else {
-                    updateDialogError = "Could not launch the Android installer for the downloaded APK."
-                }
-            } else {
-                needsInstallPermission = true
-                updateDialogError = "Please allow \"Install unknown apps\" for Kana so the update can install."
-            }
-        }
-    }
-
-    fun triggerApkInstall(apkFile: File) {
-        if (updateChecker.canRequestPackageInstalls(context)) {
-            needsInstallPermission = false
-            val launched = updateChecker.launchApkInstaller(context, apkFile)
-            if (launched) {
-                availableUpdate = null
-                updateStatusText = "Update downloaded — installer opened."
-                updateStatusIsError = false
-            } else {
-                updateDialogError = "Unable to launch package installer. Try tapping Install Update again."
-            }
-        } else {
-            needsInstallPermission = true
-            updateDialogError = null
-        }
-    }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -420,15 +366,14 @@ fun SettingsScreen(
                 }
             }
 
-            // 1b. Backup AI Keys (GroqCloud, Cloudflare Workers AI, Sarvam.ai, OpenRouter Vision, Offline ML Kit)
+            // 1b. Backup AI Keys (GroqCloud, Cloudflare Workers AI, Sarvam.ai, OpenRouter Vision)
             item(key = "backup_ai_keys_section") {
                 BackupAiKeysCard(
                     settings = settings,
                     onSaveGroqApiKey = onSaveGroqApiKey,
                     onSaveCloudflareConfig = onSaveCloudflareConfig,
                     onSaveSarvamApiKey = onSaveSarvamApiKey,
-                    onSaveOpenRouterApiKey = onSaveOpenRouterApiKey,
-                    onOfflineFallbackChange = onOfflineFallbackChange
+                    onSaveOpenRouterApiKey = onSaveOpenRouterApiKey
                 )
             }
 
@@ -814,12 +759,110 @@ fun SettingsScreen(
                         testTag = "settings_retry_switch",
                         onCheckedChange = onAutoRetryChange
                     )
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    HorizontalDivider(color = GlassBorderSubtle)
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Optional Character Gender Glossary (prevents he/she pronoun swaps)
+                    val isGlossarySaved = settings.characterGlossary.isNotBlank() &&
+                        glossaryDraft.trim() == settings.characterGlossary
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.settings_glossary_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = stringResource(R.string.settings_glossary_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (isGlossarySaved) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                color = EmeraldContainer,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, EmeraldSuccess.copy(alpha = 0.45f))
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = null,
+                                        tint = EmeraldSuccess,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = stringResource(R.string.settings_key_saved_badge),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = EmeraldSuccess
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    OutlinedTextField(
+                        value = glossaryDraft,
+                        onValueChange = { glossaryDraft = it },
+                        placeholder = {
+                            Text(
+                                text = stringResource(R.string.settings_glossary_placeholder),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        },
+                        minLines = 3,
+                        maxLines = 6,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = GlassBorderBright,
+                            focusedContainerColor = GlassSurfaceElevated,
+                            unfocusedContainerColor = GlassSurfaceElevated
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_character_glossary_input")
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Button(
+                        onClick = { onSaveCharacterGlossary(glossaryDraft) },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .testTag("settings_character_glossary_save_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_glossary_save_cta),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
 
-            // 3. Direct In-App Updater (Downloads & Installs Inside KomaTL)
+            // 3. Direct In-App Updater (Hoisted to Root KomaApp — also auto-checks on launch)
             item(key = "updates_section") {
-                val upToDateTemplate = stringResource(R.string.settings_update_up_to_date, BuildConfig.VERSION_NAME)
                 GlassCard(shape = RoundedCornerShape(22.dp), contentPadding = 16.dp) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -852,37 +895,7 @@ fun SettingsScreen(
                         }
 
                         OutlinedButton(
-                            onClick = {
-                                if (isCheckingUpdates) return@OutlinedButton
-                                isCheckingUpdates = true
-                                updateStatusText = null
-                                updateStatusIsError = false
-                                scope.launch {
-                                    when (val result = updateChecker.checkForUpdates()) {
-                                        is UpdateCheckResult.UpdateAvailable -> {
-                                            downloadedApkFile = null
-                                            apkDownloadProgress = null
-                                            needsInstallPermission = false
-                                            updateDialogError = null
-                                            availableUpdate = result.info
-                                            updateStatusText = "New release v${result.info.latestVersion} ready to install in-app"
-                                            updateStatusIsError = false
-                                        }
-
-                                        is UpdateCheckResult.UpToDate -> {
-                                            updateStatusText = upToDateTemplate
-                                            updateStatusIsError = false
-                                            Toast.makeText(context, upToDateTemplate, Toast.LENGTH_SHORT).show()
-                                        }
-
-                                        is UpdateCheckResult.Error -> {
-                                            updateStatusText = result.message
-                                            updateStatusIsError = true
-                                        }
-                                    }
-                                    isCheckingUpdates = false
-                                }
-                            },
+                            onClick = onCheckForUpdates,
                             enabled = !isCheckingUpdates,
                             shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
@@ -1019,56 +1032,6 @@ fun SettingsScreen(
             onSave = { key, label ->
                 onAddApiKey(key, label)
                 showAddKeyDialog = false
-            }
-        )
-    }
-
-    // Redesigned 100% Opaque Material 3 In-App Update Dialog (Zero Chrome / Zero GitHub redirect!)
-    availableUpdate?.let { updateInfo ->
-        UpdateAvailableDialog(
-            updateInfo = updateInfo,
-            isDownloadingApk = isDownloadingApk,
-            apkDownloadProgress = apkDownloadProgress,
-            downloadedApkFile = downloadedApkFile,
-            needsInstallPermission = needsInstallPermission,
-            updateDialogError = updateDialogError,
-            onStartDownload = {
-                if (isDownloadingApk) return@UpdateAvailableDialog
-                isDownloadingApk = true
-                updateDialogError = null
-                apkDownloadProgress = ApkDownloadProgress(0L, -1L, -1)
-                downloadJob = scope.launch {
-                    when (
-                        val res = updateChecker.downloadApk(
-                            context = context,
-                            updateInfo = updateInfo,
-                            onProgress = { p -> apkDownloadProgress = p }
-                        )
-                    ) {
-                        is ApkDownloadResult.Success -> {
-                            isDownloadingApk = false
-                            downloadedApkFile = res.apkFile
-                            triggerApkInstall(res.apkFile)
-                        }
-
-                        is ApkDownloadResult.Error -> {
-                            isDownloadingApk = false
-                            updateDialogError = res.message
-                        }
-                    }
-                }
-            },
-            onAllowInstallPermission = {
-                unknownSourcesLauncher.launch(
-                    updateChecker.createUnknownSourcesIntent(context)
-                )
-            },
-            onInstallReadyApk = { apkFile -> triggerApkInstall(apkFile) },
-            onDismissOrCancel = {
-                downloadJob?.cancel()
-                downloadJob = null
-                isDownloadingApk = false
-                availableUpdate = null
             }
         )
     }

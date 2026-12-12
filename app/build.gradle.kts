@@ -16,8 +16,8 @@ android {
     applicationId = "com.rahuldebnath.komatl"
     minSdk = 24
     targetSdk = 36
-    versionCode = 19
-    versionName = "2.3.0"
+    versionCode = 21
+    versionName = "2.4.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -124,7 +124,7 @@ dependencies {
   implementation(libs.coil.compose)
   implementation("com.github.junrar:junrar:7.5.5")
   implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
-  implementation("com.google.mlkit:translate:17.0.3")
+  implementation("com.google.mlkit:text-recognition:16.0.1")
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   // Uncomment to use Firestore:

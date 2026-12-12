@@ -529,8 +529,6 @@ private fun EngineStatusBanner(
 
     val titleText = when {
         !isReady -> stringResource(R.string.queue_engine_not_ready)
-        settings.engineMode == TranslationEngineMode.OFFLINE_MLKIT ->
-            "100% Offline ML Kit Ready • Unlimited"
         settings.engineMode == TranslationEngineMode.GROQ_OCR ->
             "GroqCloud Fast OCR + LLM Ready"
         settings.engineMode == TranslationEngineMode.CLOUDFLARE_OCR ->

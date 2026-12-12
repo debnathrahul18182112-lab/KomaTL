@@ -25,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
@@ -85,6 +86,7 @@ class TranslationForegroundService : Service() {
         when (intent?.action) {
             ACTION_PAUSE -> {
                 TranslationQueueManager.pause()
+                ColorMergeEngine.cancel()
                 stopForegroundCleanly()
                 postAlertNotification(
                     title = getString(R.string.notif_translation_paused_title),
@@ -98,6 +100,7 @@ class TranslationForegroundService : Service() {
 
             ACTION_CANCEL -> {
                 TranslationQueueManager.cancel()
+                ColorMergeEngine.cancel()
                 stopForegroundCleanly()
                 cancelAlertNotification()
                 stopSelf()
@@ -107,14 +110,20 @@ class TranslationForegroundService : Service() {
 
         // Immediately promote to foreground with FOREGROUND_SERVICE_TYPE_DATA_SYNC so Android 14-16
         // and HyperOS/MIUI never kill the process or throw ForegroundServiceDidNotStartInTimeException.
-        val initialState = TranslationQueueManager.state.value
-        val startedForeground = promoteToForeground(buildProgressNotification(initialState))
+        val initialQueue = TranslationQueueManager.state.value
+        val initialMerge = ColorMergeEngine.state.value
+        val initialNotif = if (initialMerge.isRunning && !initialQueue.isRunning) {
+            buildColorMergeNotification(initialMerge)
+        } else {
+            buildProgressNotification(initialQueue)
+        }
+        val startedForeground = promoteToForeground(initialNotif)
         if (!startedForeground) {
             stopSelf()
             return START_NOT_STICKY
         }
 
-        if (!initialState.isRunning && !sawRunning) {
+        if (!initialQueue.isRunning && !initialMerge.isRunning && !sawRunning) {
             stopForegroundCleanly()
             stopSelf()
             return START_NOT_STICKY
@@ -131,6 +140,7 @@ class TranslationForegroundService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) {
         Log.w(TAG, "Foreground dataSync timeout reached — pausing queue cleanly")
         TranslationQueueManager.pause()
+        ColorMergeEngine.cancel()
         stopForegroundCleanly()
         stopSelf()
     }
@@ -138,7 +148,12 @@ class TranslationForegroundService : Service() {
     private fun startObservingQueue() {
         if (collectorJob?.isActive == true) return
         collectorJob = serviceScope.launch {
-            TranslationQueueManager.state.collect { state ->
+            combine(
+                TranslationQueueManager.state,
+                ColorMergeEngine.state
+            ) { queueState, mergeState ->
+                queueState to mergeState
+            }.collect { (state, mergeState) ->
                 if (state.isRunning) {
                     sawRunning = true
                     if (!state.activeChapterTitle.isNullOrBlank()) {
@@ -148,10 +163,30 @@ class TranslationForegroundService : Service() {
                         lastTotalPages = state.totalPages
                     }
                     updateProgressNotification(state)
+                } else if (mergeState.isRunning) {
+                    sawRunning = true
+                    if (!mergeState.coloredChapterTitle.isNullOrBlank()) {
+                        lastChapterTitle = mergeState.coloredChapterTitle
+                    }
+                    if (mergeState.totalPages > 0) {
+                        lastTotalPages = mergeState.totalPages
+                    }
+                    updateColorMergeNotification(mergeState)
                 } else {
                     stopForegroundCleanly()
                     if (sawRunning) {
                         when {
+                            mergeState.isCompleted -> {
+                                postAlertNotification(
+                                    title = getString(R.string.notif_merge_done_title),
+                                    text = getString(
+                                        R.string.notif_merge_done_chapter,
+                                        mergeState.coloredChapterTitle ?: lastChapterTitle.orEmpty(),
+                                        mergeState.mergedPages
+                                    )
+                                )
+                            }
+
                             !state.lastError.isNullOrBlank() -> {
                                 postAlertNotification(
                                     title = getString(R.string.notif_translation_error_title),
@@ -233,6 +268,55 @@ class TranslationForegroundService : Service() {
         }
     }
 
+    private fun updateColorMergeNotification(state: ColorMergeState) {
+        if (!canPostNotifications()) return
+        val notification = buildColorMergeNotification(state)
+        try {
+            NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, notification)
+        } catch (_: SecurityException) {
+            // Permission revoked while running
+        }
+    }
+
+    private fun buildColorMergeNotification(state: ColorMergeState): Notification {
+        val chapterTitle = state.coloredChapterTitle?.takeIf { it.isNotBlank() }
+        val title = if (chapterTitle != null) {
+            getString(R.string.notif_merging_chapter_title, chapterTitle)
+        } else {
+            getString(R.string.notif_merging_default_title)
+        }
+        val total = state.totalPages.coerceAtLeast(0)
+        val completed = state.currentPage.coerceIn(0, total)
+        val contentText = state.statusMessage.ifBlank {
+            if (total > 0) "Merging page ${(completed + 1).coerceAtMost(total)} / $total" else "Preparing merge…"
+        }
+
+        val openPendingIntent = buildOpenAppPendingIntent()
+        val cancelPendingIntent = buildActionPendingIntent(ACTION_CANCEL, 202)
+
+        val builder = NotificationCompat.Builder(this, CHANNEL_PROGRESS_ID)
+            .setSmallIcon(R.drawable.ic_stat_translate)
+            .setContentTitle(title)
+            .setContentText(contentText)
+            .setContentIntent(openPendingIntent)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .addAction(0, getString(R.string.queue_cancel), cancelPendingIntent)
+
+        if (total > 0) {
+            val pct = ((completed * 100) / total).coerceIn(0, 100)
+            builder.setProgress(total, completed, false)
+            builder.setSubText("$pct%")
+        } else {
+            builder.setProgress(0, 0, true)
+        }
+        return builder.build()
+    }
+
     private fun postAlertNotification(title: String, text: String) {
         if (!canPostNotifications()) return
         val openIntent = buildOpenAppPendingIntent()
@@ -276,9 +360,9 @@ class TranslationForegroundService : Service() {
                     state.statusMessage.contains("Falling back", ignoreCase = true) ||
                     state.statusMessage.contains("Switching", ignoreCase = true) ||
                     state.statusMessage.contains("GroqCloud", ignoreCase = true) ||
+                    state.statusMessage.contains("Cloudflare", ignoreCase = true) ||
                     state.statusMessage.contains("Sarvam", ignoreCase = true) ||
                     state.statusMessage.contains("OpenRouter", ignoreCase = true) ||
-                    state.statusMessage.contains("offline", ignoreCase = true) ||
                     state.statusMessage.contains("high demand", ignoreCase = true) -> {
                     val detail = state.statusMessage.substringAfter(": ", state.statusMessage)
                     "Page $activePage / $total • $detail"

@@ -4,7 +4,6 @@ import android.content.Context
 import com.example.data.ChapterRepository
 import com.example.data.MangaChapter
 import com.example.data.SettingsRepository
-import com.example.data.TranslationEngineMode
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,7 +49,6 @@ sealed interface QueueEngineEvent {
 object TranslationQueueManager {
 
     private const val PAGE_COOLDOWN_MS = 2_500L
-    private const val OFFLINE_COOLDOWN_MS = 350L
     private const val TRANSIENT_QUEUE_RETRY_SECONDS = 30
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -403,15 +401,10 @@ object TranslationQueueManager {
                                 }
                                 _events.tryEmit(QueueEngineEvent.ChapterProgressChanged)
 
-                                // Polite inter-page pacing delay (fast in pure offline mode, 2500ms for cloud APIs)
+                                // Polite inter-page pacing delay (2500ms for cloud APIs)
                                 if (translatedSoFar < totalPages) {
                                     currentCoroutineContext().ensureActive()
-                                    val cooldownMs = if (activeSettings.engineMode == TranslationEngineMode.OFFLINE_MLKIT) {
-                                        OFFLINE_COOLDOWN_MS
-                                    } else {
-                                        PAGE_COOLDOWN_MS
-                                    }
-                                    delay(cooldownMs)
+                                    delay(PAGE_COOLDOWN_MS)
                                     currentCoroutineContext().ensureActive()
                                 }
                                 break

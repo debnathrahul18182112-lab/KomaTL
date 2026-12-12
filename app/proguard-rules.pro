@@ -34,9 +34,8 @@
 -dontwarn org.slf4j.**
 -dontwarn java.nio.file.**
 
-# ML Kit On-Device Translation & Japanese Vision OCR (prevent R8 release shrinking)
+# ML Kit On-Device Japanese & Latin Vision OCR (prevent R8 release shrinking)
 -keep class com.google.mlkit.** { *; }
--keep class com.google.android.gms.internal.mlkit_translate.** { *; }
 -keep class com.google.android.gms.internal.mlkit_vision_** { *; }
 -keep class com.google.android.gms.internal.mlkit_common.** { *; }
 -dontwarn com.google.mlkit.**

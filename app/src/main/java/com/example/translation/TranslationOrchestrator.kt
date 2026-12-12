@@ -8,15 +8,12 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
- * Multi-AI Translation Orchestrator so manga chapters NEVER stall on HTTP 503 or quota limits:
+ * Cloud-only Multi-AI Translation Orchestrator so manga chapters NEVER stall on HTTP 503 or quota limits:
  *   Tier 1: Google Gemini Vision (multi-model Free-Tier rotation + multi-key rotation)
  *   Tier 2: GroqCloud Fast OCR + LLM (1,000 free requests/day, zero image upload)
  *   Tier 3: Cloudflare Workers AI (10,000 free Neurons/day, gpt-oss-20b -> gpt-oss-120b)
  *   Tier 4: Sarvam.ai Token Factory (gemma4 -> deepseekv4.1-flash-1017)
  *   Tier 5: OpenRouter Free Vision (openrouter/free -> google/gemma-4-26b-a4b-it:free)
- *
- * Offline ML Kit is strictly opt-in ONLY when the user explicitly selects `OFFLINE_MLKIT` as
- * their manual engine mode, and NEVER overwrites chapters during `AUTO_CHAIN` fallback.
  */
 class TranslationOrchestrator {
 
@@ -26,7 +23,6 @@ class TranslationOrchestrator {
     private val cloudflareTranslator = CloudflareOcrTranslator()
     private val sarvamTranslator = SarvamOcrTranslator()
     private val openRouterTranslator = OpenRouterVisionTranslator(geminiTranslator)
-    private val offlineTranslator = OfflineMlKitTranslator()
 
     suspend fun translatePage(
         imageFile: File,
@@ -67,7 +63,8 @@ class TranslationOrchestrator {
                     autoRetryRateLimit = settings.autoRetryRateLimit,
                     onStatusUpdate = onStatusUpdate,
                     precomputedOcrBlocks = ocrBlocks,
-                    maxTransientRounds = null
+                    maxTransientRounds = null,
+                    characterGlossary = settings.characterGlossary
                 )
             }
 
@@ -76,7 +73,8 @@ class TranslationOrchestrator {
                     ocrBlocks = ocrBlocks,
                     apiKey = settings.groqApiKey,
                     translateSfx = settings.translateSfx,
-                    onStatusUpdate = { status -> onStatusUpdate(status, 0) }
+                    onStatusUpdate = { status -> onStatusUpdate(status, 0) },
+                    characterGlossary = settings.characterGlossary
                 )
             }
 
@@ -86,7 +84,8 @@ class TranslationOrchestrator {
                     accountId = settings.cloudflareAccountId,
                     apiToken = settings.cloudflareApiToken,
                     translateSfx = settings.translateSfx,
-                    onStatusUpdate = { status -> onStatusUpdate(status, 0) }
+                    onStatusUpdate = { status -> onStatusUpdate(status, 0) },
+                    characterGlossary = settings.characterGlossary
                 )
             }
 
@@ -95,7 +94,8 @@ class TranslationOrchestrator {
                     ocrBlocks = ocrBlocks,
                     apiKey = settings.sarvamApiKey,
                     translateSfx = settings.translateSfx,
-                    onStatusUpdate = { status -> onStatusUpdate(status, 0) }
+                    onStatusUpdate = { status -> onStatusUpdate(status, 0) },
+                    characterGlossary = settings.characterGlossary
                 )
             }
 
@@ -105,14 +105,8 @@ class TranslationOrchestrator {
                     ocrBlocks = ocrBlocks,
                     apiKey = settings.openRouterApiKey,
                     translateSfx = settings.translateSfx,
-                    onStatusUpdate = { status -> onStatusUpdate(status, 0) }
-                )
-            }
-
-            TranslationEngineMode.OFFLINE_MLKIT -> {
-                offlineTranslator.translateBlocks(
-                    ocrBlocks = ocrBlocks,
-                    onStatusUpdate = { status -> onStatusUpdate(status, 0) }
+                    onStatusUpdate = { status -> onStatusUpdate(status, 0) },
+                    characterGlossary = settings.characterGlossary
                 )
             }
 
@@ -157,7 +151,8 @@ class TranslationOrchestrator {
                 precomputedOcrBlocks = ocrBlocks,
                 // Quick failover (1 short 5s retry after cycling all models/keys) when backup tiers exist;
                 // otherwise use full 6-round backoff.
-                maxTransientRounds = if (hasBackupTier) 1 else null
+                maxTransientRounds = if (hasBackupTier) 1 else null,
+                characterGlossary = settings.characterGlossary
             )
             when (geminiResult) {
                 is PageTranslationResult.Success -> return geminiResult
@@ -178,7 +173,8 @@ class TranslationOrchestrator {
                 ocrBlocks = ocrBlocks,
                 apiKey = settings.groqApiKey,
                 translateSfx = settings.translateSfx,
-                onStatusUpdate = { status -> onStatusUpdate(status, safeGeminiIdx) }
+                onStatusUpdate = { status -> onStatusUpdate(status, safeGeminiIdx) },
+                characterGlossary = settings.characterGlossary
             )
             when (groqResult) {
                 is PageTranslationResult.Success -> return groqResult
@@ -197,7 +193,8 @@ class TranslationOrchestrator {
                 accountId = settings.cloudflareAccountId,
                 apiToken = settings.cloudflareApiToken,
                 translateSfx = settings.translateSfx,
-                onStatusUpdate = { status -> onStatusUpdate(status, safeGeminiIdx) }
+                onStatusUpdate = { status -> onStatusUpdate(status, safeGeminiIdx) },
+                characterGlossary = settings.characterGlossary
             )
             when (cloudflareResult) {
                 is PageTranslationResult.Success -> return cloudflareResult
@@ -215,7 +212,8 @@ class TranslationOrchestrator {
                 ocrBlocks = ocrBlocks,
                 apiKey = settings.sarvamApiKey,
                 translateSfx = settings.translateSfx,
-                onStatusUpdate = { status -> onStatusUpdate(status, safeGeminiIdx) }
+                onStatusUpdate = { status -> onStatusUpdate(status, safeGeminiIdx) },
+                characterGlossary = settings.characterGlossary
             )
             when (sarvamResult) {
                 is PageTranslationResult.Success -> return sarvamResult
@@ -234,7 +232,8 @@ class TranslationOrchestrator {
                 ocrBlocks = ocrBlocks,
                 apiKey = settings.openRouterApiKey,
                 translateSfx = settings.translateSfx,
-                onStatusUpdate = { status -> onStatusUpdate(status, safeGeminiIdx) }
+                onStatusUpdate = { status -> onStatusUpdate(status, safeGeminiIdx) },
+                characterGlossary = settings.characterGlossary
             )
             when (openRouterResult) {
                 is PageTranslationResult.Success -> return openRouterResult
@@ -244,9 +243,6 @@ class TranslationOrchestrator {
                 }
             }
         }
-
-        // Note: Offline ML Kit is intentionally NOT part of AUTO_CHAIN so literal offline
-        // translations never overwrite manga chapters. Users may still select OFFLINE_MLKIT manually.
 
         val finalFailure = lastFailure ?: PageTranslationResult.Failure(
             message = settings.missingEngineRequirementMessage,

@@ -41,7 +41,8 @@ class OpenRouterVisionTranslator(
         ocrBlocks: List<OcrBlock>,
         apiKey: String,
         translateSfx: Boolean,
-        onStatusUpdate: (String) -> Unit
+        onStatusUpdate: (String) -> Unit,
+        characterGlossary: String = ""
     ): PageTranslationResult = withContext(Dispatchers.IO) {
         val cleanedKey = apiKey.trim()
         if (cleanedKey.isEmpty()) {
@@ -79,7 +80,7 @@ class OpenRouterVisionTranslator(
                 }
             )
 
-            val payload = buildRequestPayload(modelId, base64Jpeg, ocrBlocks, translateSfx)
+            val payload = buildRequestPayload(modelId, base64Jpeg, ocrBlocks, translateSfx, characterGlossary)
             when (val call = executeRequest(cleanedKey, payload)) {
                 is OpenRouterHttpResult.Success -> {
                     val content = extractAssistantContent(call.body)
@@ -119,13 +120,23 @@ class OpenRouterVisionTranslator(
         modelId: String,
         base64Jpeg: String,
         ocrBlocks: List<OcrBlock>,
-        translateSfx: Boolean
+        translateSfx: Boolean,
+        characterGlossary: String = ""
     ): String {
         val sfxRule = if (translateSfx) {
             "Use \"isSfx\": true ONLY for standalone sound effects (e.g., BOOM, GRAB, THUMP). ALL spoken dialogue, shouts, whispers, thought bubbles, and narration MUST have \"isSfx\": false."
         } else {
             "Omit pure sound effects / onomatopoeia and return ONLY speech bubbles, thought bubbles, narration boxes, and chapter titles with \"isSfx\": false."
         }
+
+        val glossarySection = characterGlossary.trim().takeIf { it.isNotEmpty() }?.let { glossary ->
+            """
+            |
+            |CHARACTER GENDER & PRONOUN GLOSSARY:
+            |$glossary
+            |Strictly follow these character names and genders/pronouns; never swap he/him and she/her.
+            """.trimMargin()
+        }.orEmpty()
 
         val ocrHints = if (ocrBlocks.isNotEmpty()) {
             buildString {
@@ -148,7 +159,7 @@ INSTRUCTIONS:
 2. Match each bubble's OCR "id" (or -1 if OCR missed it) and return accurate "box_2d": [ymin, xmin, ymax, xmax] (integers 0..1000) covering all Japanese characters and furigana inside that bubble.
 3. Omit page numbers, magazine margins, and non-text OCR noise.
 4. $sfxRule
-5. Set "shape" to "oval" (speech/thought bubbles), "rect" (narration boxes), or "none" (borderless text/SFX).
+5. Set "shape" to "oval" (speech/thought bubbles), "rect" (narration boxes), or "none" (borderless text/SFX).$glossarySection
 
 Return ONLY a strict JSON array (no markdown fences or commentary):
 [{"id": 1, "box_2d": [ymin, xmin, ymax, xmax], "text": "English text", "isSfx": false, "shape": "oval"}]

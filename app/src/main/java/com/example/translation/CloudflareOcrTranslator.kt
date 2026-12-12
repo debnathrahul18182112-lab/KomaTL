@@ -40,7 +40,8 @@ class CloudflareOcrTranslator {
         accountId: String,
         apiToken: String,
         translateSfx: Boolean,
-        onStatusUpdate: (String) -> Unit
+        onStatusUpdate: (String) -> Unit,
+        characterGlossary: String = ""
     ): PageTranslationResult = withContext(Dispatchers.IO) {
         val cleanedAccountId = accountId.trim()
         val cleanedToken = apiToken.trim()
@@ -77,7 +78,7 @@ class CloudflareOcrTranslator {
                 }
             )
 
-            val payload = buildRequestPayload(modelId, ocrBlocks, translateSfx)
+            val payload = buildRequestPayload(modelId, ocrBlocks, translateSfx, characterGlossary)
             when (val call = executeRequest(endpoint, cleanedToken, payload)) {
                 is CloudflareHttpResult.Success -> {
                     val bubbles = parseCloudflareResponse(call.body, ocrById, translateSfx)
@@ -119,13 +120,23 @@ class CloudflareOcrTranslator {
     private fun buildRequestPayload(
         modelId: String,
         ocrBlocks: List<OcrBlock>,
-        translateSfx: Boolean
+        translateSfx: Boolean,
+        characterGlossary: String = ""
     ): String {
         val sfxInstruction = if (translateSfx) {
             "Set \"isSfx\": true ONLY for standalone sound effects / onomatopoeia (e.g., BOOM, THUMP, GRAB, WHOOSH). ALL spoken dialogue, shouts, whispers, thought bubbles, and narration MUST have \"isSfx\": false."
         } else {
             "Omit pure sound effects / onomatopoeia completely, and set \"isSfx\": false for all dialogue, thoughts, and narration."
         }
+
+        val glossarySection = characterGlossary.trim().takeIf { it.isNotEmpty() }?.let { glossary ->
+            """
+            |
+            |CHARACTER GENDER & PRONOUN GLOSSARY:
+            |$glossary
+            |Strictly follow these character names and genders/pronouns; never swap he/him and she/her.
+            """.trimMargin()
+        }.orEmpty()
 
         val blocksText = buildString {
             for (block in ocrBlocks) {
@@ -139,7 +150,7 @@ You are a professional English manga localizer producing official-quality natura
 Translate the numbered Japanese OCR lines from a single manga page into crisp, punchy, idiomatic English (use natural contractions like WE'VE, CAN'T, DON'T).
 Never output romaji, translator notes, or literal robotic phrasing.
 Omit stray page numbers, magazine headers, or OCR garbage.
-$sfxInstruction
+$sfxInstruction$glossarySection
 Return ONLY a valid JSON array matching this exact schema (no markdown fences, no commentary):
 [{"id": 1, "text": "English text", "isSfx": false}]
         """.trimIndent()

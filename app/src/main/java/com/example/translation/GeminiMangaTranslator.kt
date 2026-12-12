@@ -184,7 +184,8 @@ class GeminiMangaTranslator {
         autoRetryRateLimit: Boolean,
         onStatusUpdate: (status: String, activeKeyIndex: Int) -> Unit,
         precomputedOcrBlocks: List<OcrBlock>? = null,
-        maxTransientRounds: Int? = null
+        maxTransientRounds: Int? = null,
+        characterGlossary: String = ""
     ): PageTranslationResult = withContext(Dispatchers.IO) {
         if (apiKeys.isEmpty()) {
             return@withContext PageTranslationResult.Failure(
@@ -230,7 +231,7 @@ class GeminiMangaTranslator {
             )
         }
 
-        val requestPayload = buildRequestJson(base64Image, translateSfx, ocrBlocks)
+        val requestPayload = buildRequestJson(base64Image, translateSfx, ocrBlocks, characterGlossary)
         val maxRounds = (maxTransientRounds ?: TRANSIENT_BACKOFF_SECONDS.size)
             .coerceIn(0, TRANSIENT_BACKOFF_SECONDS.size)
         var round = 0
@@ -460,13 +461,23 @@ class GeminiMangaTranslator {
     private fun buildRequestJson(
         base64Jpeg: String,
         translateSfx: Boolean,
-        ocrBlocks: List<OcrBlock>
+        ocrBlocks: List<OcrBlock>,
+        characterGlossary: String = ""
     ): String {
         val sfxRule = if (translateSfx) {
             "Use \"isSfx\": true ONLY for standalone drawn onomatopoeia/sound effects (e.g., \"BOOM\", \"GRAB\", \"THUMP\", \"SLAM\", \"WHOOSH\") with \"shape\": \"none\". NEVER mark spoken dialogue, shouts, whispers, thought bubbles, or narration as \"isSfx\": true — even if the text is bold, stylized, or colored (red, pink, blue)."
         } else {
             "Do NOT include handwritten sound effects (SFX / onomatopoeia) — omit any OCR block that is purely SFX, and translate ONLY speech bubbles, thought bubbles, shout bubbles, narration boxes, and chapter titles with \"isSfx\": false."
         }
+
+        val glossarySection = characterGlossary.trim().takeIf { it.isNotEmpty() }?.let { glossary ->
+            """
+            |
+            |CHARACTER GENDER & PRONOUN GLOSSARY:
+            |$glossary
+            |Strictly follow these character names and genders/pronouns; never swap he/him and she/her.
+            """.trimMargin()
+        }.orEmpty()
 
         val ocrSection = if (ocrBlocks.isNotEmpty()) {
             buildString {
@@ -504,7 +515,7 @@ TASK INSTRUCTIONS:
 4. TRANSLATION QUALITY:
    - Translate into crisp, natural, punchy, idiomatic English manga dialogue (use contractions like WE'VE, CAN'T, YOU'D, WON'T).
    - Never output robotic literal phrasing, romaji, or translator notes.
-   - Keep dialogue concise and accurate so it fits cleanly inside each speech bubble.
+   - Keep dialogue concise and accurate so it fits cleanly inside each speech bubble.$glossarySection
 
 OUTPUT FORMAT:
 Return ONLY a strict JSON array matching this exact schema:

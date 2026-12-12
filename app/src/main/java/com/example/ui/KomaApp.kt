@@ -70,10 +70,12 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -90,6 +92,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.R
@@ -98,6 +103,7 @@ import com.example.data.ExportFormat
 import com.example.data.GoogleAccountSyncHelper
 import com.example.data.ImportProgress
 import com.example.data.MangaChapter
+import com.example.ui.screens.ColorMergeSheet
 import com.example.ui.screens.ExportFormatBottomSheet
 import com.example.ui.screens.ExportProgressDialog
 import com.example.ui.screens.ImportMangaBottomSheet
@@ -107,6 +113,7 @@ import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.MangaReaderScreen
 import com.example.ui.screens.QueueScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.UpdateAvailableDialog
 import com.example.ui.theme.AuroraGlassBackdrop
 import com.example.ui.theme.AuroraTeal
 import com.example.ui.theme.GlassCard
@@ -115,6 +122,13 @@ import com.example.ui.theme.GlassSurface
 import com.example.ui.theme.GlassSurfaceHighest
 import com.example.ui.theme.KomaTLTheme
 import com.example.ui.theme.glassBorderBrush
+import com.example.update.ApkDownloadProgress
+import com.example.update.ApkDownloadResult
+import com.example.update.AppUpdateChecker
+import java.io.File
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private enum class KomaTab(
     val route: String,
@@ -174,13 +188,91 @@ private fun KomaAppContent(
     onConsumeIncomingRequest: (Long) -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val updateChecker = remember { AppUpdateChecker() }
+
     var selectedTab by rememberSaveable { mutableStateOf(KomaTab.LIBRARY) }
     var showImportSheet by remember { mutableStateOf(false) }
+    var showColorMergeSheet by remember { mutableStateOf(false) }
+    var selectedMergeEnChapterId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedMergeColoredChapterId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingMergeImportTarget by remember { mutableStateOf<String?>(null) } // "en" or "colored"
     var exportSheetChapter by remember { mutableStateOf<MangaChapter?>(null) }
     var pendingExportRequest by remember { mutableStateOf<Pair<MangaChapter, ExportFormat>?>(null) }
     var askedNotificationPermission by rememberSaveable { mutableStateOf(false) }
     var pendingPostNotifAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // Root-level in-app APK updater download/install state (visible on every tab!)
+    var isDownloadingApk by remember { mutableStateOf(false) }
+    var apkDownloadProgress by remember { mutableStateOf<ApkDownloadProgress?>(null) }
+    var downloadedApkFile by remember { mutableStateOf<File?>(null) }
+    var needsInstallPermission by remember { mutableStateOf(false) }
+    var updateDialogError by remember { mutableStateOf<String?>(null) }
+    var downloadJob by remember { mutableStateOf<Job?>(null) }
+
+    // Reset download error/state whenever a different update version is presented
+    LaunchedEffect(uiState.availableUpdate?.latestVersion, uiState.showUpdateDialog) {
+        if (uiState.showUpdateDialog && !isDownloadingApk) {
+            updateDialogError = null
+            needsInstallPermission = false
+        }
+    }
+
+    // Automatic startup update check (1000ms delay so initial UI renders smoothly first)
+    LaunchedEffect(Unit) {
+        delay(1_000L)
+        viewModel.checkForUpdates(isManual = false)
+    }
+
+    // Silent re-check on ON_RESUME if more than 30 minutes have elapsed since last check
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.checkForUpdatesOnResumeIfStale()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    val unknownSourcesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        val apk = downloadedApkFile
+        if (apk != null && apk.exists()) {
+            if (updateChecker.canRequestPackageInstalls(context)) {
+                needsInstallPermission = false
+                val launched = updateChecker.launchApkInstaller(context, apk)
+                if (launched) {
+                    viewModel.markUpdateInstallerOpened("Installer opened for update.")
+                } else {
+                    updateDialogError = "Could not launch the Android installer for the downloaded APK."
+                }
+            } else {
+                needsInstallPermission = true
+                updateDialogError = "Please allow \"Install unknown apps\" for Kana so the update can install."
+            }
+        }
+    }
+
+    fun triggerApkInstall(apkFile: File) {
+        if (updateChecker.canRequestPackageInstalls(context)) {
+            needsInstallPermission = false
+            val launched = updateChecker.launchApkInstaller(context, apkFile)
+            if (launched) {
+                viewModel.markUpdateInstallerOpened("Update downloaded — installer opened.")
+            } else {
+                updateDialogError = "Unable to launch package installer. Try tapping Install Update again."
+            }
+        } else {
+            needsInstallPermission = true
+            updateDialogError = null
+        }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -234,8 +326,15 @@ private fun KomaAppContent(
     val archiveDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
+        val targetSlot = pendingMergeImportTarget
+        pendingMergeImportTarget = null
         if (uri != null) {
-            viewModel.importDocument(uri)
+            viewModel.importDocument(uri) { imported ->
+                when (targetSlot) {
+                    "en" -> selectedMergeEnChapterId = imported.id
+                    "colored" -> selectedMergeColoredChapterId = imported.id
+                }
+            }
         }
     }
 
@@ -518,6 +617,10 @@ private fun KomaAppContent(
                                             }
                                         },
                                         onOpenImportSheet = { showImportSheet = true },
+                                        onOpenColorMerge = {
+                                            viewModel.resetColorMergeBanner()
+                                            showColorMergeSheet = true
+                                        },
                                         onOpenReader = viewModel::openReader,
                                         onOpenInKomaVault = viewModel::openChapterInKomaVault,
                                         onTranslateChapter = { chapter ->
@@ -556,6 +659,10 @@ private fun KomaAppContent(
                                     SettingsScreen(
                                         settings = uiState.settings,
                                         isSyncing = uiState.isSyncing,
+                                        isCheckingUpdates = uiState.isCheckingUpdates,
+                                        updateStatusText = uiState.updateStatusText,
+                                        updateStatusIsError = uiState.updateStatusIsError,
+                                        onCheckForUpdates = { viewModel.checkForUpdates(isManual = true) },
                                         onSignInGoogle = { viewModel.signInWithGoogle(context) },
                                         onSyncNow = viewModel::syncNow,
                                         onSignOutGoogle = viewModel::signOutGoogle,
@@ -574,7 +681,7 @@ private fun KomaAppContent(
                                         onSaveCloudflareConfig = viewModel::updateCloudflareConfig,
                                         onSaveSarvamApiKey = viewModel::updateSarvamApiKey,
                                         onSaveOpenRouterApiKey = viewModel::updateOpenRouterApiKey,
-                                        onOfflineFallbackChange = viewModel::setOfflineFallbackEnabled,
+                                        onSaveCharacterGlossary = viewModel::updateCharacterGlossary,
                                         onTranslateSfxChange = viewModel::setTranslateSfx,
                                         onAutoRetryChange = viewModel::setAutoRetryRateLimit
                                     )
@@ -591,6 +698,7 @@ private fun KomaAppContent(
         ImportMangaBottomSheet(
             onDismiss = { showImportSheet = false },
             onPickArchiveOrPdf = {
+                pendingMergeImportTarget = null
                 archiveDocumentLauncher.launch(arrayOf("*/*"))
             },
             onPickGalleryPhotos = {
@@ -600,7 +708,44 @@ private fun KomaAppContent(
             },
             onPickMultipleImageFiles = {
                 multiImageDocumentLauncher.launch(arrayOf("image/*"))
+            },
+            onOpenColorMerge = {
+                viewModel.resetColorMergeBanner()
+                showColorMergeSheet = true
             }
+        )
+    }
+
+    if (showColorMergeSheet) {
+        ColorMergeSheet(
+            chapters = uiState.chapters,
+            selectedEnChapterId = selectedMergeEnChapterId,
+            selectedColoredChapterId = selectedMergeColoredChapterId,
+            mergeState = uiState.colorMerge,
+            hasAnyCloudKey = uiState.settings.hasGeminiKey ||
+                uiState.settings.hasGroqKey ||
+                uiState.settings.hasCloudflareConfig ||
+                uiState.settings.hasSarvamKey ||
+                uiState.settings.hasOpenRouterKey,
+            onSelectEnChapter = { selectedMergeEnChapterId = it },
+            onSelectColoredChapter = { selectedMergeColoredChapterId = it },
+            onImportEnglishChapter = {
+                pendingMergeImportTarget = "en"
+                archiveDocumentLauncher.launch(arrayOf("*/*"))
+            },
+            onImportColoredChapter = {
+                pendingMergeImportTarget = "colored"
+                archiveDocumentLauncher.launch(arrayOf("*/*"))
+            },
+            onStartMerge = { enChapter, coloredChapter, pageOffset, useAiSmartMatch ->
+                runWithNotificationPermission {
+                    viewModel.startColorMerge(enChapter, coloredChapter, pageOffset, useAiSmartMatch)
+                }
+            },
+            onCancelMerge = viewModel::cancelColorMerge,
+            onOpenMergedInReader = viewModel::openReader,
+            onOpenMergedInYomi = viewModel::openChapterInKomaVault,
+            onDismiss = { showColorMergeSheet = false }
         )
     }
 
@@ -631,6 +776,58 @@ private fun KomaAppContent(
             onDismiss = viewModel::dismissKomaVaultInstallDialog,
             onOpenNow = viewModel::openChapterInKomaVault
         )
+    }
+
+    // Root-hoisted In-App Update Available dialog (auto-appears on launch across Library/Queue/Settings)
+    if (uiState.showUpdateDialog) {
+        uiState.availableUpdate?.let { updateInfo ->
+            UpdateAvailableDialog(
+                updateInfo = updateInfo,
+                isDownloadingApk = isDownloadingApk,
+                apkDownloadProgress = apkDownloadProgress,
+                downloadedApkFile = downloadedApkFile,
+                needsInstallPermission = needsInstallPermission,
+                updateDialogError = updateDialogError,
+                onStartDownload = {
+                    if (isDownloadingApk) return@UpdateAvailableDialog
+                    isDownloadingApk = true
+                    updateDialogError = null
+                    apkDownloadProgress = ApkDownloadProgress(0L, -1L, -1)
+                    downloadJob = scope.launch {
+                        when (
+                            val res = updateChecker.downloadApk(
+                                context = context,
+                                updateInfo = updateInfo,
+                                onProgress = { p -> apkDownloadProgress = p }
+                            )
+                        ) {
+                            is ApkDownloadResult.Success -> {
+                                isDownloadingApk = false
+                                downloadedApkFile = res.apkFile
+                                triggerApkInstall(res.apkFile)
+                            }
+
+                            is ApkDownloadResult.Error -> {
+                                isDownloadingApk = false
+                                updateDialogError = res.message
+                            }
+                        }
+                    }
+                },
+                onAllowInstallPermission = {
+                    unknownSourcesLauncher.launch(
+                        updateChecker.createUnknownSourcesIntent(context)
+                    )
+                },
+                onInstallReadyApk = { apkFile -> triggerApkInstall(apkFile) },
+                onDismissOrCancel = {
+                    downloadJob?.cancel()
+                    downloadJob = null
+                    isDownloadingApk = false
+                    viewModel.dismissUpdateDialog()
+                }
+            )
+        }
     }
 }
 

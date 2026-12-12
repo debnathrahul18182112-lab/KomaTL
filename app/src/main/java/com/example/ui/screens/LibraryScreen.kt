@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PermMedia
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
@@ -116,6 +117,7 @@ fun LibraryScreen(
     onDismissIncomingBanner: () -> Unit = {},
     onTranslateIncomingChapter: (MangaChapter) -> Unit = {},
     onOpenImportSheet: () -> Unit,
+    onOpenColorMerge: () -> Unit = {},
     onOpenReader: (MangaChapter) -> Unit,
     onOpenInKomaVault: (MangaChapter) -> Unit,
     onTranslateChapter: (MangaChapter) -> Unit,
@@ -173,25 +175,59 @@ fun LibraryScreen(
                 )
             }
 
-            if (totalChapterCount > 0) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Surface(
-                    shape = CircleShape,
-                    color = GlassSurface,
-                    border = BorderStroke(1.dp, glassBorderBrush()),
-                    modifier = Modifier.size(44.dp)
+                    onClick = onOpenColorMerge,
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                    border = BorderStroke(1.dp, AuroraTeal.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .height(44.dp)
+                        .testTag("library_color_merge_button")
                 ) {
-                    IconButton(
-                        onClick = {
-                            searchExpanded = !searchExpanded
-                            if (!searchExpanded) onSearchQueryChange("")
-                        },
-                        modifier = Modifier.testTag("library_search_toggle")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp)
                     ) {
                         Icon(
-                            imageVector = if (searchExpanded) Icons.Default.Close else Icons.Default.Search,
-                            contentDescription = stringResource(R.string.library_search_hint),
-                            tint = MaterialTheme.colorScheme.onSurface
+                            imageVector = Icons.Default.Palette,
+                            contentDescription = stringResource(R.string.color_merge_action_short),
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(18.dp)
                         )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.color_merge_action_short),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+
+                if (totalChapterCount > 0) {
+                    Surface(
+                        shape = CircleShape,
+                        color = GlassSurface,
+                        border = BorderStroke(1.dp, glassBorderBrush()),
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        IconButton(
+                            onClick = {
+                                searchExpanded = !searchExpanded
+                                if (!searchExpanded) onSearchQueryChange("")
+                            },
+                            modifier = Modifier.testTag("library_search_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (searchExpanded) Icons.Default.Close else Icons.Default.Search,
+                                contentDescription = stringResource(R.string.library_search_hint),
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
                 }
             }
@@ -890,7 +926,8 @@ fun ImportMangaBottomSheet(
     onDismiss: () -> Unit,
     onPickArchiveOrPdf: () -> Unit,
     onPickGalleryPhotos: () -> Unit,
-    onPickMultipleImageFiles: () -> Unit
+    onPickMultipleImageFiles: () -> Unit,
+    onOpenColorMerge: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -964,6 +1001,18 @@ fun ImportMangaBottomSheet(
                 onClick = {
                     onDismiss()
                     onPickMultipleImageFiles()
+                }
+            )
+
+            ImportOptionTile(
+                icon = Icons.Default.Palette,
+                title = stringResource(R.string.color_merge_import_tile_title),
+                description = stringResource(R.string.color_merge_import_tile_desc),
+                badge = "OFFLINE OCR • ZERO REWRITE",
+                testTag = "import_option_color_merge",
+                onClick = {
+                    onDismiss()
+                    onOpenColorMerge()
                 }
             )
         }
