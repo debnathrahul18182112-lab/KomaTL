@@ -103,6 +103,10 @@ import com.example.data.ExportFormat
 import com.example.data.GoogleAccountSyncHelper
 import com.example.data.ImportProgress
 import com.example.data.MangaChapter
+import com.example.remote.DynamicLabsScreen
+import com.example.remote.EclipseRemoteConfig
+import com.example.remote.EclipseRemoteManager
+import com.example.remote.MaintenanceGate
 import com.example.ui.screens.ColorMergeSheet
 import com.example.ui.screens.ExportFormatBottomSheet
 import com.example.ui.screens.ExportProgressDialog
@@ -170,13 +174,27 @@ fun KomaApp(
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val remoteConfig by EclipseRemoteManager.config.collectAsStateWithLifecycle()
+    val isRefreshingRemote by EclipseRemoteManager.isRefreshing.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        EclipseRemoteManager.init(context)
+    }
+
     KomaTLTheme(themePreset = uiState.settings.themePreset) {
-        KomaAppContent(
-            viewModel = viewModel,
-            uiState = uiState,
-            incomingRequest = incomingRequest,
-            onConsumeIncomingRequest = onConsumeIncomingRequest
-        )
+        MaintenanceGate(
+            config = remoteConfig,
+            isRefreshing = isRefreshingRemote,
+            onRetry = { EclipseRemoteManager.refresh(context, force = true) }
+        ) {
+            KomaAppContent(
+                viewModel = viewModel,
+                uiState = uiState,
+                remoteConfig = remoteConfig,
+                incomingRequest = incomingRequest,
+                onConsumeIncomingRequest = onConsumeIncomingRequest
+            )
+        }
     }
 }
 
@@ -184,6 +202,7 @@ fun KomaApp(
 private fun KomaAppContent(
     viewModel: KomaViewModel,
     uiState: KomaUiState,
+    remoteConfig: EclipseRemoteConfig,
     incomingRequest: IncomingChapterRequest?,
     onConsumeIncomingRequest: (Long) -> Unit
 ) {
@@ -193,6 +212,8 @@ private fun KomaAppContent(
     val updateChecker = remember { AppUpdateChecker() }
 
     var selectedTab by rememberSaveable { mutableStateOf(KomaTab.LIBRARY) }
+    var showLabsScreen by rememberSaveable { mutableStateOf(false) }
+    var dismissedBannerKey by rememberSaveable { mutableStateOf<String?>(null) }
     var showImportSheet by remember { mutableStateOf(false) }
     var showColorMergeSheet by remember { mutableStateOf(false) }
     var selectedMergeEnChapterId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -480,6 +501,14 @@ private fun KomaAppContent(
         return
     }
 
+    if (showLabsScreen) {
+        DynamicLabsScreen(
+            modules = remoteConfig.enabledModules,
+            onBack = { showLabsScreen = false }
+        )
+        return
+    }
+
     AuroraGlassBackdrop {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useNavRail = maxWidth >= 840.dp
@@ -608,6 +637,12 @@ private fun KomaAppContent(
                                         },
                                         searchQuery = uiState.searchQuery,
                                         incomingImportedChapter = uiState.incomingImportedChapter,
+                                        remoteBanner = remoteConfig.activeBanner?.takeIf {
+                                            it.dismissKey != dismissedBannerKey
+                                        },
+                                        onDismissRemoteBanner = { banner ->
+                                            dismissedBannerKey = banner.dismissKey
+                                        },
                                         onSearchQueryChange = viewModel::updateSearchQuery,
                                         onDismissIncomingBanner = viewModel::dismissIncomingChapterBanner,
                                         onTranslateIncomingChapter = { chapter ->
@@ -683,7 +718,9 @@ private fun KomaAppContent(
                                         onSaveOpenRouterApiKey = viewModel::updateOpenRouterApiKey,
                                         onSaveCharacterGlossary = viewModel::updateCharacterGlossary,
                                         onTranslateSfxChange = viewModel::setTranslateSfx,
-                                        onAutoRetryChange = viewModel::setAutoRetryRateLimit
+                                        onAutoRetryChange = viewModel::setAutoRetryRateLimit,
+                                        enabledLabsCount = remoteConfig.enabledModules.size,
+                                        onOpenLabs = { showLabsScreen = true }
                                     )
                                 }
                             }

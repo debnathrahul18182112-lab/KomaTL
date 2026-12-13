@@ -6,10 +6,12 @@
 # Preserve BuildConfig fields (VERSION_NAME, VERSION_CODE, etc.)
 -keep class com.example.BuildConfig { *; }
 
-# Keep KomaTL data models, translation models, and update checker models
+# Keep KomaTL data models, translation models, update checker models, and Eclipse Core Remote Control
 -keep class com.example.data.** { *; }
 -keep class com.example.translation.** { *; }
 -keep class com.example.update.** { *; }
+-keep class com.example.remote.** { *; }
+-keep class **.EclipseRemote* { *; }
 
 # Keep Android org.json classes
 -keep class org.json.** { *; }

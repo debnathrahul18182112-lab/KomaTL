@@ -90,6 +90,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.MangaChapter
+import com.example.remote.EclipseRemoteBanner
+import com.example.remote.RemoteBannerCard
 import com.example.ui.theme.AbyssalBackground
 import com.example.ui.theme.AuroraSky
 import com.example.ui.theme.AuroraTeal
@@ -113,6 +115,8 @@ fun LibraryScreen(
     activeTranslatingChapterId: String?,
     searchQuery: String,
     incomingImportedChapter: MangaChapter? = null,
+    remoteBanner: EclipseRemoteBanner? = null,
+    onDismissRemoteBanner: (EclipseRemoteBanner) -> Unit = {},
     onSearchQueryChange: (String) -> Unit,
     onDismissIncomingBanner: () -> Unit = {},
     onTranslateIncomingChapter: (MangaChapter) -> Unit = {},
@@ -279,6 +283,15 @@ fun LibraryScreen(
                 )
             )
         }
+
+        RemoteBannerCard(
+            banner = remoteBanner,
+            onDismiss = onDismissRemoteBanner,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 12.dp)
+        )
 
         AnimatedVisibility(
             visible = incomingImportedChapter != null,

@@ -268,4 +268,26 @@
     <string name="settings_update_inplace_badge">In-place • Keeps all data</string>
     <string name="settings_update_whats_new">WHAT\'S NEW</string>
     <string name="settings_update_downloading_short">Downloading…</string>
+
+    <!-- Eclipse Core Remote Control & Dynamic Labs -->
+    <string name="eclipse_maintenance_badge">MAINTENANCE MODE</string>
+    <string name="eclipse_maintenance_title">Kana is Under Maintenance</string>
+    <string name="eclipse_maintenance_default_message">We are performing quick maintenance right now. Please check back in a moment.</string>
+    <string name="eclipse_maintenance_retry">Retry Connection</string>
+    <string name="eclipse_maintenance_checking">Checking status…</string>
+    <string name="eclipse_banner_default_action">Learn More</string>
+    <string name="eclipse_banner_dismiss_cd">Dismiss announcement</string>
+    <string name="eclipse_labs_title">Labs</string>
+    <string name="eclipse_labs_subtitle">Experimental live modules</string>
+    <string name="eclipse_labs_settings_desc">Explore live experimental tools and mini-modules enabled for Kana.</string>
+    <string name="eclipse_labs_settings_count_one">1 module active</string>
+    <string name="eclipse_labs_settings_count_many">%1$d modules active</string>
+    <string name="eclipse_labs_sandbox_label">Sandboxed Labs Module</string>
+    <string name="eclipse_labs_back_cd">Navigate back</string>
+    <string name="eclipse_labs_reload_cd">Reload module</string>
+    <string name="eclipse_labs_close_cd">Close module</string>
+    <string name="eclipse_labs_empty_title">No Labs modules active</string>
+    <string name="eclipse_labs_empty_desc">Live experimental modules will appear here automatically when enabled.</string>
+    <string name="eclipse_labs_invalid_url_title">Module URL unavailable</string>
+    <string name="eclipse_labs_invalid_url_desc">Only secure HTTPS module URLs or inline HTML modules can open in Labs.</string>
 </resources>

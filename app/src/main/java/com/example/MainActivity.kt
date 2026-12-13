@@ -12,6 +12,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.example.remote.EclipseRemoteManager
 import com.example.ui.IncomingChapterRequest
 import com.example.ui.KomaApp
 
@@ -25,6 +26,8 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
+
+        EclipseRemoteManager.init(applicationContext)
 
         if (savedInstanceState == null) {
             handleIncomingIntent(intent)
@@ -40,6 +43,11 @@ class MainActivity : ComponentActivity() {
                 }
             )
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        EclipseRemoteManager.refresh(applicationContext)
     }
 
     override fun onNewIntent(intent: Intent) {
