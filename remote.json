@@ -1,7 +1,7 @@
 {
-  "latestVersion": "2.5.0",
-  "latestVersionCode": 22,
+  "latestVersion": "2.5.1",
+  "latestVersionCode": 23,
   "releaseNotes": "- Added Eclipse Core Remote Control & Dynamic Labs (offline-first with instant GitHub Contents API updates + raw fallback)\n- Added root Maintenance Mode screen, theme-adaptive live banners on the Library screen, feature flags, and remote variables\n- Added Dynamic Labs in Settings with a sandboxed in-app WebView supporting live URL and inline HTML modules",
-  "apkUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v2.5.0/Kana-v2.5.0.apk",
-  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v2.5.0/Kana-v2.5.0.apk"
+  "apkUrl": "https:\/\/github.com\/debnathrahul18182112-lab\/KomaTL\/releases\/download\/v2.5.0\/Kana-v2.5.0.apk",
+  "downloadUrl": "https:\/\/github.com\/debnathrahul18182112-lab\/KomaTL\/releases\/download\/v2.5.0\/Kana-v2.5.0.apk"
 }
