@@ -28,19 +28,20 @@ import com.example.data.SettingsRepository
 import com.example.data.SharedGistSyncService
 import com.example.data.TranslationEngineMode
 import com.example.data.UpscaleTargetResolution
+import com.example.translation.ChapterEnhanceEvent
 import com.example.translation.ChapterEnhanceProgress
-import com.example.translation.ChapterEnhanceResult
 import com.example.translation.ColorMergeEngine
 import com.example.translation.ColorMergeEvent
 import com.example.translation.ColorMergeState
+import com.example.translation.EsrganModelState
 import com.example.translation.MangaImageEnhancer
 import com.example.translation.QueueEngineEvent
 import com.example.translation.QueueEngineState
+import com.example.translation.RealEsrganUpscaler
 import com.example.translation.TranslationQueueManager
 import com.example.update.AppUpdateChecker
 import com.example.update.AppUpdateInfo
 import com.example.update.UpdateCheckResult
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -64,6 +65,7 @@ data class KomaUiState(
     val importProgress: ImportProgress? = null,
     val exportProgress: ExportProgress? = null,
     val enhanceProgress: ChapterEnhanceProgress? = null,
+    val esrganModelState: EsrganModelState = EsrganModelState(),
     val komaVaultProgress: ExportProgress? = null,
     val komaVaultInstallChapter: MangaChapter? = null,
     val incomingImportedChapter: MangaChapter? = null,
@@ -113,7 +115,6 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
     private var lastUpdateCheckTimeMs: Long = 0L
     private var dismissedVersionCode: Int? = null
     private var dismissedVersionName: String? = null
-    private var enhanceJob: Job? = null
 
     private companion object {
         private const val UPDATE_RESUME_THROTTLE_MS = 10L * 60L * 1000L
@@ -128,6 +129,7 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
     val events: SharedFlow<KomaUiEvent> = _events.asSharedFlow()
 
     init {
+        RealEsrganUpscaler.refreshModelStatus(appContext)
         loadInitialData()
         observeTranslationEngine()
         // Always fire an automatic update check immediately on cold app launch
@@ -196,6 +198,42 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 }
+            }
+        }
+
+        viewModelScope.launch {
+            MangaImageEnhancer.chapterState.collect { enhanceState ->
+                _uiState.update { it.copy(enhanceProgress = enhanceState.toProgressOrNull()) }
+            }
+        }
+
+        viewModelScope.launch {
+            MangaImageEnhancer.chapterEvents.collect { event ->
+                when (event) {
+                    is ChapterEnhanceEvent.Completed -> {
+                        refreshChaptersAndReader()
+                        val modeLabel = if (event.usedAiModel) "AI Upscaled" else "Enhanced"
+                        _events.emit(
+                            KomaUiEvent.ShowSnackbar(
+                                "$modeLabel ${event.enhancedPages}/${event.totalPages} pages in \"${event.chapterTitle}\""
+                            )
+                        )
+                    }
+
+                    is ChapterEnhanceEvent.Error -> {
+                        _events.emit(KomaUiEvent.ShowSnackbar(event.message))
+                    }
+
+                    ChapterEnhanceEvent.Cancelled -> {
+                        _events.emit(KomaUiEvent.ShowSnackbar("Chapter enhancement canceled."))
+                    }
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            RealEsrganUpscaler.modelState.collect { modelState ->
+                _uiState.update { it.copy(esrganModelState = modelState) }
             }
         }
     }
@@ -775,60 +813,51 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(settings = updated) }
     }
 
+    fun setUseRealEsrganAi(enabled: Boolean) {
+        val updated = settingsRepository.updateUseRealEsrganAi(enabled)
+        _uiState.update { it.copy(settings = updated) }
+    }
+
+    fun downloadRealEsrganModel() {
+        if (RealEsrganUpscaler.modelState.value.isDownloading) return
+        viewModelScope.launch {
+            val result = RealEsrganUpscaler.downloadModel(appContext)
+            result.fold(
+                onSuccess = {
+                    val updated = settingsRepository.updateUseRealEsrganAi(true)
+                    _uiState.update { it.copy(settings = updated) }
+                    _events.emit(
+                        KomaUiEvent.ShowSnackbar("Real-ESRGAN 4x AI Upscaler ready (~5 MB)")
+                    )
+                },
+                onFailure = { err ->
+                    _events.emit(
+                        KomaUiEvent.ShowSnackbar(
+                            err.message ?: "Failed to download Real-ESRGAN AI model."
+                        )
+                    )
+                }
+            )
+        }
+    }
+
     fun enhanceChapter(chapter: MangaChapter) {
-        if (enhanceJob?.isActive == true) {
+        if (MangaImageEnhancer.chapterState.value.isRunning) {
             viewModelScope.launch {
                 _events.emit(KomaUiEvent.ShowSnackbar("Another chapter enhancement is already running."))
             }
             return
         }
         val currentSettings = settingsRepository.loadSettings()
-        enhanceJob = viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    enhanceProgress = ChapterEnhanceProgress(
-                        chapterId = chapter.id,
-                        chapterTitle = chapter.title,
-                        currentPage = 0,
-                        totalPages = chapter.totalPages,
-                        statusMessage = "Preparing on-device HD upscaler…"
-                    )
-                )
-            }
-            val result = MangaImageEnhancer.enhanceChapter(
-                context = appContext,
-                chapter = chapter,
-                settings = currentSettings,
-                onProgress = { progress ->
-                    _uiState.update { it.copy(enhanceProgress = progress) }
-                }
-            )
-            _uiState.update { it.copy(enhanceProgress = null) }
-            when (result) {
-                is ChapterEnhanceResult.Success -> {
-                    refreshChaptersAndReader()
-                    _events.emit(
-                        KomaUiEvent.ShowSnackbar(
-                            "Enhanced ${result.enhancedPages}/${result.totalPages} pages in \"${chapter.title}\""
-                        )
-                    )
-                }
-
-                is ChapterEnhanceResult.Error -> {
-                    _events.emit(KomaUiEvent.ShowSnackbar(result.message))
-                }
-
-                ChapterEnhanceResult.Cancelled -> {
-                    _events.emit(KomaUiEvent.ShowSnackbar("Chapter enhancement canceled."))
-                }
-            }
-        }
+        MangaImageEnhancer.startChapterEnhance(
+            context = appContext,
+            chapter = chapter,
+            settings = currentSettings
+        )
     }
 
     fun cancelEnhanceChapter() {
-        enhanceJob?.cancel()
-        enhanceJob = null
-        _uiState.update { it.copy(enhanceProgress = null) }
+        MangaImageEnhancer.cancelChapterEnhance()
     }
 
     fun selectThemePreset(preset: AppThemePreset) {

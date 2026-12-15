@@ -37,6 +37,7 @@ class SettingsRepository(context: Context) {
         private const val KEY_CHARACTER_GLOSSARY = "character_gender_glossary"
         private const val KEY_APP_THEME = "app_theme_preset"
         private const val KEY_UPSCALE_RESOLUTION = "hd_upscale_resolution"
+        private const val KEY_USE_REAL_ESRGAN_AI = "hd_use_real_esrgan_ai"
         private const val KEY_ENHANCE_COLOR_CONTRAST = "hd_enhance_color_contrast"
         private const val KEY_SHARPEN_STRENGTH = "hd_sharpen_strength"
     }
@@ -81,6 +82,7 @@ class SettingsRepository(context: Context) {
         val upscaleResolution = UpscaleTargetResolution.fromStored(
             prefs.getString(KEY_UPSCALE_RESOLUTION, null)
         )
+        val useRealEsrganAi = prefs.getBoolean(KEY_USE_REAL_ESRGAN_AI, true)
         val enhanceColorContrast = prefs.getBoolean(
             KEY_ENHANCE_COLOR_CONTRAST,
             upscaleResolution != UpscaleTargetResolution.ORIGINAL
@@ -108,6 +110,7 @@ class SettingsRepository(context: Context) {
             openRouterApiKey = openRouterApiKey,
             characterGlossary = characterGlossary,
             upscaleResolution = upscaleResolution,
+            useRealEsrganAi = useRealEsrganAi,
             enhanceColorContrast = enhanceColorContrast,
             sharpenStrength = sharpenStrength,
             translateSfx = translateSfx,
@@ -233,6 +236,11 @@ class SettingsRepository(context: Context) {
             editor.putBoolean(KEY_ENHANCE_COLOR_CONTRAST, true)
         }
         editor.apply()
+        return loadSettings()
+    }
+
+    fun updateUseRealEsrganAi(enabled: Boolean): AppSettings {
+        prefs.edit().putBoolean(KEY_USE_REAL_ESRGAN_AI, enabled).apply()
         return loadSettings()
     }
 

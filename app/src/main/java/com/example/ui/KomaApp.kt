@@ -341,6 +341,7 @@ private fun KomaAppContent(
 ) {
     val context = LocalContext.current
     val hdEnhancerEnabled = remoteConfig.isFeatureEnabled("hd_image_enhancer_enabled", true)
+    val esrganRemoteEnabled = remoteConfig.isFeatureEnabled("realesrgan_ai_upscaler_enabled", true)
 
     var selectedTab by rememberSaveable { mutableStateOf(KomaTab.LIBRARY) }
     var showLabsScreen by rememberSaveable { mutableStateOf(false) }
@@ -724,7 +725,11 @@ private fun KomaAppContent(
                                                 viewModel.translateChapter(chapter)
                                             }
                                         },
-                                        onEnhanceChapter = viewModel::enhanceChapter,
+                                        onEnhanceChapter = { chapter ->
+                                            runWithNotificationPermission {
+                                                viewModel.enhanceChapter(chapter)
+                                            }
+                                        },
                                         hdEnhancerEnabled = hdEnhancerEnabled,
                                         onExportChapter = { chapter ->
                                             exportSheetChapter = chapter
@@ -783,6 +788,10 @@ private fun KomaAppContent(
                                         onSelectUpscaleResolution = viewModel::selectUpscaleResolution,
                                         onEnhanceColorContrastChange = viewModel::setEnhanceColorContrast,
                                         onSelectSharpenStrength = viewModel::selectSharpenStrength,
+                                        esrganModelState = uiState.esrganModelState,
+                                        esrganRemoteEnabled = esrganRemoteEnabled,
+                                        onDownloadEsrganModel = viewModel::downloadRealEsrganModel,
+                                        onUseRealEsrganAiChange = viewModel::setUseRealEsrganAi,
                                         onTranslateSfxChange = viewModel::setTranslateSfx,
                                         onAutoRetryChange = viewModel::setAutoRetryRateLimit,
                                         hdEnhancerEnabled = hdEnhancerEnabled,

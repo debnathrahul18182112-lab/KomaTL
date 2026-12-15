@@ -178,6 +178,11 @@
     <string name="notif_merging_default_title">Merging Colored Manga</string>
     <string name="notif_merge_done_title">Color Merge Complete</string>
     <string name="notif_merge_done_chapter">Merged \"%1$s\" (%2$d pages ready)</string>
+    <string name="notif_ai_upscaling_chapter_title">AI Upscaling: %1$s</string>
+    <string name="notif_enhancing_chapter_title">Enhancing: %1$s</string>
+    <string name="notif_ai_upscaling_default_title">AI Upscaling Chapter</string>
+    <string name="notif_enhance_done_title">HD Enhancement Complete</string>
+    <string name="notif_enhance_done_chapter">Enhanced %2$d pages in \"%1$s\"</string>
 
     <!-- Account & Cross-App Sync (Shared with Yomi) -->
     <string name="settings_account_sync">Account &amp; Yomi Sync</string>
@@ -302,4 +307,13 @@
     <string name="settings_upscaler_safe_footer">OOM-safe max dimension: %1$dpx • Runs automatically before English rendering.</string>
     <string name="library_enhance_chapter">Enhance Chapter</string>
     <string name="enhance_dialog_title">Enhancing Chapter in HD</string>
+    <string name="enhance_dialog_ai_title">AI Upscaling Chapter (4x)</string>
+    <string name="settings_esrgan_title">Real-ESRGAN 4x Neural AI</string>
+    <string name="settings_esrgan_status_ready">Real-ESRGAN 4x AI Ready (~5 MB)</string>
+    <string name="settings_esrgan_status_missing">AI Model Not Downloaded</string>
+    <string name="settings_esrgan_download_cta">Download AI Upscaler (~5 MB)</string>
+    <string name="settings_esrgan_downloading">Downloading AI Upscaler… %1$d%%</string>
+    <string name="settings_esrgan_toggle_title">Use Real-ESRGAN AI Upscaler</string>
+    <string name="settings_esrgan_toggle_desc">Reconstructs crisp manga line-art and details with tiled 4x neural super-resolution on-device before resizing to your target resolution.</string>
+    <string name="settings_esrgan_fallback_hint">Works over Wi-Fi or 4G/5G Mobile Data. Without the model, Kana gracefully falls back to fast on-device scaling.</string>
 </resources>

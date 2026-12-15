@@ -13,9 +13,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -42,7 +46,9 @@ import com.example.data.AppSettings
 import com.example.data.LineArtSharpenStrength
 import com.example.data.UpscaleTargetResolution
 import com.example.translation.ChapterEnhanceProgress
+import com.example.translation.EsrganModelState
 import com.example.translation.MangaImageEnhancer
+import com.example.ui.theme.CoralError
 import com.example.ui.theme.EmeraldContainer
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.GlassBorderBright
@@ -54,6 +60,10 @@ import com.example.ui.theme.GlassSurfaceHighest
 @Composable
 internal fun HdUpscalerSettingsCard(
     settings: AppSettings,
+    esrganModelState: EsrganModelState,
+    esrganRemoteEnabled: Boolean,
+    onDownloadEsrganModel: () -> Unit,
+    onUseRealEsrganAiChange: (Boolean) -> Unit,
     onSelectResolution: (UpscaleTargetResolution) -> Unit,
     onEnhanceColorContrastChange: (Boolean) -> Unit,
     onSelectSharpenStrength: (LineArtSharpenStrength) -> Unit
@@ -110,6 +120,206 @@ internal fun HdUpscalerSettingsCard(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+
+        if (esrganRemoteEnabled) {
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = GlassSurfaceElevated,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (esrganModelState.isDownloaded) {
+                        EmeraldSuccess.copy(alpha = 0.45f)
+                    } else {
+                        GlassBorderBright
+                    }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_esrgan_panel")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.settings_esrgan_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Status Badge
+                    Surface(
+                        color = if (esrganModelState.isDownloaded) {
+                            EmeraldContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (esrganModelState.isDownloaded) {
+                                EmeraldSuccess.copy(alpha = 0.5f)
+                            } else {
+                                GlassBorderSubtle
+                            }
+                        ),
+                        modifier = Modifier.testTag("settings_esrgan_status_badge")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        ) {
+                            if (esrganModelState.isDownloaded) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = EmeraldSuccess,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                            }
+                            Text(
+                                text = if (esrganModelState.isDownloaded) {
+                                    stringResource(R.string.settings_esrgan_status_ready)
+                                } else {
+                                    stringResource(R.string.settings_esrgan_status_missing)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (esrganModelState.isDownloaded) {
+                                    EmeraldSuccess
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
+
+                    if (esrganModelState.isDownloading) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        val pct = esrganModelState.progressPercent.coerceIn(0, 100)
+                        Text(
+                            text = stringResource(R.string.settings_esrgan_downloading, pct),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { pct / 100f },
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = GlassSurfaceHighest,
+                            strokeCap = StrokeCap.Round,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .testTag("settings_esrgan_download_progress")
+                        )
+                    } else if (!esrganModelState.isDownloaded) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = onDownloadEsrganModel,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_esrgan_download_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CloudDownload,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.settings_esrgan_download_cta),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = stringResource(R.string.settings_esrgan_fallback_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_esrgan_toggle_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = stringResource(R.string.settings_esrgan_toggle_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = settings.useRealEsrganAi,
+                                onCheckedChange = onUseRealEsrganAiChange,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                    checkedTrackColor = MaterialTheme.colorScheme.primary
+                                ),
+                                modifier = Modifier.testTag("settings_esrgan_ai_switch")
+                            )
+                        }
+                    }
+
+                    esrganModelState.errorMessage?.takeIf { it.isNotBlank() && !esrganModelState.isDownloading }?.let { err ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CoralError
+                        )
+                    }
+                }
+            }
+        }
 
         Spacer(modifier = Modifier.height(14.dp))
 
@@ -355,7 +565,11 @@ internal fun EnhanceProgressDialog(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = stringResource(R.string.enhance_dialog_title),
+                        text = if (progress.usedAiModel) {
+                            stringResource(R.string.enhance_dialog_ai_title)
+                        } else {
+                            stringResource(R.string.enhance_dialog_title)
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface

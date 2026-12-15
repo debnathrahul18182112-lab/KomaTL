@@ -277,6 +277,7 @@ data class AppSettings(
     val openRouterApiKey: String = "",
     val characterGlossary: String = "",
     val upscaleResolution: UpscaleTargetResolution = UpscaleTargetResolution.QHD_1440P,
+    val useRealEsrganAi: Boolean = true,
     val enhanceColorContrast: Boolean = true,
     val sharpenStrength: LineArtSharpenStrength = LineArtSharpenStrength.CRISP,
     val translateSfx: Boolean = true,

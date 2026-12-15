@@ -48,3 +48,7 @@
 -keep class com.google.android.libraries.identity.googleid.** { *; }
 -dontwarn androidx.credentials.**
 -dontwarn com.google.android.libraries.identity.googleid.**
+
+# Microsoft ONNX Runtime (Real-ESRGAN 4x On-Device Super-Resolution)
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**

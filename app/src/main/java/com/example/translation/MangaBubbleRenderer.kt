@@ -215,6 +215,7 @@ class MangaBubbleRenderer(private val context: Context) {
 
         return try {
             MangaImageEnhancer.enhanceBitmap(
+                context = context,
                 source = decoded,
                 options = enhanceOptions,
                 minWidthFloor = MIN_HD_WIDTH

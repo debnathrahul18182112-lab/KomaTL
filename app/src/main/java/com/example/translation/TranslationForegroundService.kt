@@ -87,6 +87,7 @@ class TranslationForegroundService : Service() {
             ACTION_PAUSE -> {
                 TranslationQueueManager.pause()
                 ColorMergeEngine.cancel()
+                MangaImageEnhancer.cancelChapterEnhance()
                 stopForegroundCleanly()
                 postAlertNotification(
                     title = getString(R.string.notif_translation_paused_title),
@@ -101,6 +102,7 @@ class TranslationForegroundService : Service() {
             ACTION_CANCEL -> {
                 TranslationQueueManager.cancel()
                 ColorMergeEngine.cancel()
+                MangaImageEnhancer.cancelChapterEnhance()
                 stopForegroundCleanly()
                 cancelAlertNotification()
                 stopSelf()
@@ -112,10 +114,12 @@ class TranslationForegroundService : Service() {
         // and HyperOS/MIUI never kill the process or throw ForegroundServiceDidNotStartInTimeException.
         val initialQueue = TranslationQueueManager.state.value
         val initialMerge = ColorMergeEngine.state.value
-        val initialNotif = if (initialMerge.isRunning && !initialQueue.isRunning) {
-            buildColorMergeNotification(initialMerge)
-        } else {
-            buildProgressNotification(initialQueue)
+        val initialEnhance = MangaImageEnhancer.chapterState.value
+        val initialNotif = when {
+            initialQueue.isRunning -> buildProgressNotification(initialQueue)
+            initialMerge.isRunning -> buildColorMergeNotification(initialMerge)
+            initialEnhance.isRunning -> buildChapterEnhanceNotification(initialEnhance)
+            else -> buildProgressNotification(initialQueue)
         }
         val startedForeground = promoteToForeground(initialNotif)
         if (!startedForeground) {
@@ -123,7 +127,11 @@ class TranslationForegroundService : Service() {
             return START_NOT_STICKY
         }
 
-        if (!initialQueue.isRunning && !initialMerge.isRunning && !sawRunning) {
+        if (!initialQueue.isRunning &&
+            !initialMerge.isRunning &&
+            !initialEnhance.isRunning &&
+            !sawRunning
+        ) {
             stopForegroundCleanly()
             stopSelf()
             return START_NOT_STICKY
@@ -138,9 +146,10 @@ class TranslationForegroundService : Service() {
      * and tear down the foreground service before the OS terminates the process.
      */
     override fun onTimeout(startId: Int, fgsType: Int) {
-        Log.w(TAG, "Foreground dataSync timeout reached — pausing queue cleanly")
+        Log.w(TAG, "Foreground dataSync timeout reached — pausing jobs cleanly")
         TranslationQueueManager.pause()
         ColorMergeEngine.cancel()
+        MangaImageEnhancer.cancelChapterEnhance()
         stopForegroundCleanly()
         stopSelf()
     }
@@ -150,10 +159,11 @@ class TranslationForegroundService : Service() {
         collectorJob = serviceScope.launch {
             combine(
                 TranslationQueueManager.state,
-                ColorMergeEngine.state
-            ) { queueState, mergeState ->
-                queueState to mergeState
-            }.collect { (state, mergeState) ->
+                ColorMergeEngine.state,
+                MangaImageEnhancer.chapterState
+            ) { queueState, mergeState, enhanceState ->
+                Triple(queueState, mergeState, enhanceState)
+            }.collect { (state, mergeState, enhanceState) ->
                 if (state.isRunning) {
                     sawRunning = true
                     if (!state.activeChapterTitle.isNullOrBlank()) {
@@ -172,10 +182,30 @@ class TranslationForegroundService : Service() {
                         lastTotalPages = mergeState.totalPages
                     }
                     updateColorMergeNotification(mergeState)
+                } else if (enhanceState.isRunning) {
+                    sawRunning = true
+                    if (!enhanceState.chapterTitle.isNullOrBlank()) {
+                        lastChapterTitle = enhanceState.chapterTitle
+                    }
+                    if (enhanceState.totalPages > 0) {
+                        lastTotalPages = enhanceState.totalPages
+                    }
+                    updateChapterEnhanceNotification(enhanceState)
                 } else {
                     stopForegroundCleanly()
                     if (sawRunning) {
                         when {
+                            enhanceState.isCompleted -> {
+                                postAlertNotification(
+                                    title = getString(R.string.notif_enhance_done_title),
+                                    text = getString(
+                                        R.string.notif_enhance_done_chapter,
+                                        enhanceState.chapterTitle ?: lastChapterTitle.orEmpty(),
+                                        enhanceState.enhancedPages
+                                    )
+                                )
+                            }
+
                             mergeState.isCompleted -> {
                                 postAlertNotification(
                                     title = getString(R.string.notif_merge_done_title),
@@ -293,6 +323,60 @@ class TranslationForegroundService : Service() {
 
         val openPendingIntent = buildOpenAppPendingIntent()
         val cancelPendingIntent = buildActionPendingIntent(ACTION_CANCEL, 202)
+
+        val builder = NotificationCompat.Builder(this, CHANNEL_PROGRESS_ID)
+            .setSmallIcon(R.drawable.ic_stat_translate)
+            .setContentTitle(title)
+            .setContentText(contentText)
+            .setContentIntent(openPendingIntent)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .addAction(0, getString(R.string.queue_cancel), cancelPendingIntent)
+
+        if (total > 0) {
+            val pct = ((completed * 100) / total).coerceIn(0, 100)
+            builder.setProgress(total, completed, false)
+            builder.setSubText("$pct%")
+        } else {
+            builder.setProgress(0, 0, true)
+        }
+        return builder.build()
+    }
+
+    private fun updateChapterEnhanceNotification(state: ChapterEnhanceState) {
+        if (!canPostNotifications()) return
+        val notification = buildChapterEnhanceNotification(state)
+        try {
+            NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, notification)
+        } catch (_: SecurityException) {
+            // Permission revoked while running
+        }
+    }
+
+    private fun buildChapterEnhanceNotification(state: ChapterEnhanceState): Notification {
+        val chapterTitle = state.chapterTitle?.takeIf { it.isNotBlank() }
+        val title = if (chapterTitle != null) {
+            if (state.usedAiModel) {
+                getString(R.string.notif_ai_upscaling_chapter_title, chapterTitle)
+            } else {
+                getString(R.string.notif_enhancing_chapter_title, chapterTitle)
+            }
+        } else {
+            getString(R.string.notif_ai_upscaling_default_title)
+        }
+
+        val total = state.totalPages.coerceAtLeast(0)
+        val completed = state.currentPage.coerceIn(0, total)
+        val contentText = state.statusMessage.ifBlank {
+            if (total > 0) "AI Upscaling page $completed / $total…" else "Initializing AI Upscaler…"
+        }
+
+        val openPendingIntent = buildOpenAppPendingIntent()
+        val cancelPendingIntent = buildActionPendingIntent(ACTION_CANCEL, 203)
 
         val builder = NotificationCompat.Builder(this, CHANNEL_PROGRESS_ID)
             .setSmallIcon(R.drawable.ic_stat_translate)

@@ -93,6 +93,7 @@ import com.example.data.ModelPreset
 import com.example.data.TranslationEngineMode
 import com.example.data.UpscaleTargetResolution
 import com.example.translation.DiscoveredModel
+import com.example.translation.EsrganModelState
 import com.example.translation.GeminiMangaTranslator
 import com.example.translation.ModelDiscoveryResult
 import com.example.ui.theme.AuroraTeal
@@ -142,6 +143,10 @@ fun SettingsScreen(
     onSelectUpscaleResolution: (UpscaleTargetResolution) -> Unit,
     onEnhanceColorContrastChange: (Boolean) -> Unit,
     onSelectSharpenStrength: (LineArtSharpenStrength) -> Unit,
+    esrganModelState: EsrganModelState = EsrganModelState(),
+    esrganRemoteEnabled: Boolean = true,
+    onDownloadEsrganModel: () -> Unit = {},
+    onUseRealEsrganAiChange: (Boolean) -> Unit = {},
     onTranslateSfxChange: (Boolean) -> Unit,
     onAutoRetryChange: (Boolean) -> Unit,
     hdEnhancerEnabled: Boolean = true,
@@ -876,6 +881,10 @@ fun SettingsScreen(
                 item(key = "hd_upscaler_section") {
                     HdUpscalerSettingsCard(
                         settings = settings,
+                        esrganModelState = esrganModelState,
+                        esrganRemoteEnabled = esrganRemoteEnabled,
+                        onDownloadEsrganModel = onDownloadEsrganModel,
+                        onUseRealEsrganAiChange = onUseRealEsrganAiChange,
                         onSelectResolution = onSelectUpscaleResolution,
                         onEnhanceColorContrastChange = onEnhanceColorContrastChange,
                         onSelectSharpenStrength = onSelectSharpenStrength
