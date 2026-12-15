@@ -1,7 +1,7 @@
 {
   "latestVersion": "2.7.0",
   "latestVersionCode": 26,
-  "releaseNotes": "- Upgraded HD Upscaler to real on-device neural AI Super-Resolution using Microsoft ONNX Runtime and Real-ESRGAN 4x (~5 MB model, tiled OOM-safe inference)\n- Added 1-tap AI Upscaler downloader (Wi-Fi or 4G/5G Mobile Data) and toggle inside Settings\n- Protected standalone Enhance Chapter with Foreground Service live progress notifications",
+  "releaseNotes": "- Upgraded HD Upscaler to REAL on-device Real-ESRGAN 4x Neural-Network AI Super-Resolution via ONNX Runtime (~5 MB one-time download, 100% free & unlimited)\n- Added tiled 192x192 OOM-safe AI reconstruction for crisp 1080p / 2K / 4K manga pages\n- Added 1-tap AI Model downloader in Settings and Foreground Service support for Enhance Chapter",
   "apkUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v2.7.0/Kana-v2.7.0.apk",
   "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v2.7.0/Kana-v2.7.0.apk"
 }
