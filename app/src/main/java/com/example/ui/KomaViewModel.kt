@@ -19,6 +19,7 @@ import com.example.data.ImportProgress
 import com.example.data.ImportResult
 import com.example.data.KomaVaultBridge
 import com.example.data.KomaVaultOpenResult
+import com.example.data.LineArtSharpenStrength
 import com.example.data.MangaChapter
 import com.example.data.MangaImporter
 import com.example.data.MangaPageItem
@@ -26,15 +27,20 @@ import com.example.data.ModelPreset
 import com.example.data.SettingsRepository
 import com.example.data.SharedGistSyncService
 import com.example.data.TranslationEngineMode
+import com.example.data.UpscaleTargetResolution
+import com.example.translation.ChapterEnhanceProgress
+import com.example.translation.ChapterEnhanceResult
 import com.example.translation.ColorMergeEngine
 import com.example.translation.ColorMergeEvent
 import com.example.translation.ColorMergeState
+import com.example.translation.MangaImageEnhancer
 import com.example.translation.QueueEngineEvent
 import com.example.translation.QueueEngineState
 import com.example.translation.TranslationQueueManager
 import com.example.update.AppUpdateChecker
 import com.example.update.AppUpdateInfo
 import com.example.update.UpdateCheckResult
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -57,6 +63,7 @@ data class KomaUiState(
     val updateStatusIsError: Boolean = false,
     val importProgress: ImportProgress? = null,
     val exportProgress: ExportProgress? = null,
+    val enhanceProgress: ChapterEnhanceProgress? = null,
     val komaVaultProgress: ExportProgress? = null,
     val komaVaultInstallChapter: MangaChapter? = null,
     val incomingImportedChapter: MangaChapter? = null,
@@ -102,10 +109,15 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
     private val sharedGistSync = SharedGistSyncService()
     private val appUpdateChecker = AppUpdateChecker()
 
-    // In-memory session update check throttling & dismissal tracking
+    // In-memory session update check throttling (10 min) & session-only dismissal tracking
     private var lastUpdateCheckTimeMs: Long = 0L
     private var dismissedVersionCode: Int? = null
     private var dismissedVersionName: String? = null
+    private var enhanceJob: Job? = null
+
+    private companion object {
+        private const val UPDATE_RESUME_THROTTLE_MS = 10L * 60L * 1000L
+    }
 
     private val _uiState = MutableStateFlow(
         KomaUiState(settings = settingsRepository.loadSettings())
@@ -118,6 +130,8 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
     init {
         loadInitialData()
         observeTranslationEngine()
+        // Always fire an automatic update check immediately on cold app launch
+        checkForUpdates(isManual = false)
     }
 
     private fun loadInitialData() {
@@ -272,7 +286,7 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
     fun checkForUpdates(isManual: Boolean = false) {
         if (_uiState.value.isCheckingUpdates) return
         val now = System.currentTimeMillis()
-        if (!isManual && lastUpdateCheckTimeMs > 0L && (now - lastUpdateCheckTimeMs) < 30L * 60L * 1000L) {
+        if (!isManual && lastUpdateCheckTimeMs > 0L && (now - lastUpdateCheckTimeMs) < UPDATE_RESUME_THROTTLE_MS) {
             return
         }
 
@@ -291,15 +305,18 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
             when (result) {
                 is UpdateCheckResult.UpdateAvailable -> {
                     val info = result.info
-                    val isDismissedForSession = !isManual && (
-                        (dismissedVersionCode != null && info.latestVersionCode > 0 && info.latestVersionCode == dismissedVersionCode) ||
-                            (dismissedVersionName != null && info.latestVersion == dismissedVersionName)
+                    val isDismissedForExactSessionRelease = !isManual && (
+                        if (info.latestVersionCode > 0) {
+                            dismissedVersionCode == info.latestVersionCode
+                        } else {
+                            dismissedVersionName != null && info.latestVersion == dismissedVersionName
+                        }
                         )
                     _uiState.update {
                         it.copy(
                             isCheckingUpdates = false,
                             availableUpdate = info,
-                            showUpdateDialog = isManual || !isDismissedForSession,
+                            showUpdateDialog = isManual || !isDismissedForExactSessionRelease,
                             updateStatusText = "New release v${info.latestVersion} ready to install in-app",
                             updateStatusIsError = false
                         )
@@ -343,7 +360,7 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun checkForUpdatesOnResumeIfStale() {
         val now = System.currentTimeMillis()
-        if (lastUpdateCheckTimeMs > 0L && (now - lastUpdateCheckTimeMs) >= 30L * 60L * 1000L) {
+        if (lastUpdateCheckTimeMs == 0L || (now - lastUpdateCheckTimeMs) >= UPDATE_RESUME_THROTTLE_MS) {
             checkForUpdates(isManual = false)
         }
     }
@@ -741,6 +758,77 @@ class KomaViewModel(application: Application) : AndroidViewModel(application) {
             }
             _events.emit(KomaUiEvent.ShowSnackbar(msg))
         }
+    }
+
+    fun selectUpscaleResolution(resolution: UpscaleTargetResolution) {
+        val updated = settingsRepository.updateUpscaleResolution(resolution)
+        _uiState.update { it.copy(settings = updated) }
+    }
+
+    fun setEnhanceColorContrast(enabled: Boolean) {
+        val updated = settingsRepository.updateEnhanceColorContrast(enabled)
+        _uiState.update { it.copy(settings = updated) }
+    }
+
+    fun selectSharpenStrength(strength: LineArtSharpenStrength) {
+        val updated = settingsRepository.updateSharpenStrength(strength)
+        _uiState.update { it.copy(settings = updated) }
+    }
+
+    fun enhanceChapter(chapter: MangaChapter) {
+        if (enhanceJob?.isActive == true) {
+            viewModelScope.launch {
+                _events.emit(KomaUiEvent.ShowSnackbar("Another chapter enhancement is already running."))
+            }
+            return
+        }
+        val currentSettings = settingsRepository.loadSettings()
+        enhanceJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    enhanceProgress = ChapterEnhanceProgress(
+                        chapterId = chapter.id,
+                        chapterTitle = chapter.title,
+                        currentPage = 0,
+                        totalPages = chapter.totalPages,
+                        statusMessage = "Preparing on-device HD upscaler…"
+                    )
+                )
+            }
+            val result = MangaImageEnhancer.enhanceChapter(
+                context = appContext,
+                chapter = chapter,
+                settings = currentSettings,
+                onProgress = { progress ->
+                    _uiState.update { it.copy(enhanceProgress = progress) }
+                }
+            )
+            _uiState.update { it.copy(enhanceProgress = null) }
+            when (result) {
+                is ChapterEnhanceResult.Success -> {
+                    refreshChaptersAndReader()
+                    _events.emit(
+                        KomaUiEvent.ShowSnackbar(
+                            "Enhanced ${result.enhancedPages}/${result.totalPages} pages in \"${chapter.title}\""
+                        )
+                    )
+                }
+
+                is ChapterEnhanceResult.Error -> {
+                    _events.emit(KomaUiEvent.ShowSnackbar(result.message))
+                }
+
+                ChapterEnhanceResult.Cancelled -> {
+                    _events.emit(KomaUiEvent.ShowSnackbar("Chapter enhancement canceled."))
+                }
+            }
+        }
+    }
+
+    fun cancelEnhanceChapter() {
+        enhanceJob?.cancel()
+        enhanceJob = null
+        _uiState.update { it.copy(enhanceProgress = null) }
     }
 
     fun selectThemePreset(preset: AppThemePreset) {

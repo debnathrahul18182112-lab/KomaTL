@@ -55,6 +55,8 @@ class AppUpdateChecker {
 
     companion object {
         private const val REPO_SLUG = "debnathrahul18182112-lab/KomaTL"
+        private const val GITHUB_CONTENTS_REMOTE_JSON_URL =
+            "https://api.github.com/repos/$REPO_SLUG/contents/remote.json"
         private const val REMOTE_JSON_URL =
             "https://raw.githubusercontent.com/$REPO_SLUG/main/remote.json"
         private const val GITHUB_RELEASES_API_URL =
@@ -71,14 +73,36 @@ class AppUpdateChecker {
         val currentVersion = BuildConfig.VERSION_NAME
         val currentCode = BuildConfig.VERSION_CODE
 
-        // Primary check: repo-root remote.json (with cache-busting query param)
-        val remoteOutcome = fetchRemoteJson("$REMOTE_JSON_URL?t=${System.currentTimeMillis()}")
-        if (remoteOutcome != null) {
-            val resolved = ensureDirectApkUrl(remoteOutcome)
+        // Primary check: GitHub Contents API with raw media type (0-second instant freshness, zero CDN lag)
+        val contentsOutcome = fetchRemoteJson(
+            urlString = GITHUB_CONTENTS_REMOTE_JSON_URL,
+            extraHeaders = mapOf(
+                "Accept" to "application/vnd.github.raw+json",
+                "Cache-Control" to "no-cache",
+                "Pragma" to "no-cache",
+                "User-Agent" to "Kana-Android"
+            )
+        )
+        if (contentsOutcome != null) {
+            val resolved = ensureDirectApkUrl(contentsOutcome)
             return@withContext evaluateUpdate(resolved, currentVersion, currentCode)
         }
 
-        // Secondary fallback: GitHub Releases latest endpoint
+        // Secondary fallback: raw.githubusercontent.com with cache-busting timestamp
+        val rawOutcome = fetchRemoteJson(
+            urlString = "$REMOTE_JSON_URL?t=${System.currentTimeMillis()}",
+            extraHeaders = mapOf(
+                "Accept" to "application/json",
+                "Cache-Control" to "no-cache",
+                "User-Agent" to "Kana-Android"
+            )
+        )
+        if (rawOutcome != null) {
+            val resolved = ensureDirectApkUrl(rawOutcome)
+            return@withContext evaluateUpdate(resolved, currentVersion, currentCode)
+        }
+
+        // Tertiary fallback: GitHub Releases latest endpoint
         val githubOutcome = fetchGitHubLatestRelease()
         if (githubOutcome != null) {
             return@withContext evaluateUpdate(githubOutcome, currentVersion, currentCode)
@@ -348,8 +372,11 @@ class AppUpdateChecker {
         }
     }
 
-    private fun fetchRemoteJson(urlString: String): AppUpdateInfo? {
-        val body = httpGet(urlString) ?: return null
+    private fun fetchRemoteJson(
+        urlString: String,
+        extraHeaders: Map<String, String> = emptyMap()
+    ): AppUpdateInfo? {
+        val body = httpGet(urlString, extraHeaders) ?: return null
         return try {
             val json = JSONObject(body)
             val latestVersion = json.optString("latestVersion", "").trim().removePrefix("v")
@@ -380,7 +407,14 @@ class AppUpdateChecker {
     }
 
     private fun fetchGitHubLatestRelease(): AppUpdateInfo? {
-        val body = httpGet(GITHUB_RELEASES_API_URL) ?: return null
+        val body = httpGet(
+            GITHUB_RELEASES_API_URL,
+            mapOf(
+                "Accept" to "application/vnd.github+json",
+                "Cache-Control" to "no-cache",
+                "User-Agent" to "Kana-Android"
+            )
+        ) ?: return null
         return try {
             val json = JSONObject(body)
             val tagName = json.optString("tag_name", "").trim().removePrefix("v")
@@ -420,7 +454,10 @@ class AppUpdateChecker {
         }
     }
 
-    private fun httpGet(urlString: String): String? {
+    private fun httpGet(
+        urlString: String,
+        extraHeaders: Map<String, String> = emptyMap()
+    ): String? {
         var connection: HttpURLConnection? = null
         return try {
             connection = (URL(urlString).openConnection() as HttpURLConnection).apply {
@@ -429,7 +466,11 @@ class AppUpdateChecker {
                 readTimeout = TIMEOUT_MS
                 useCaches = false
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "KomaTL-Android/${BuildConfig.VERSION_NAME}")
+                setRequestProperty("Cache-Control", "no-cache")
+                setRequestProperty("User-Agent", "Kana-Android")
+                for ((header, value) in extraHeaders) {
+                    setRequestProperty(header, value)
+                }
             }
             if (connection.responseCode !in 200..299) return null
             BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8)).use {

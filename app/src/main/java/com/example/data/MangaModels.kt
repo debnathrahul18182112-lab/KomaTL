@@ -178,6 +178,92 @@ enum class AppThemePreset(
     }
 }
 
+enum class UpscaleTargetResolution(
+    val id: String,
+    val label: String,
+    val shortLabel: String,
+    val targetWidth: Int
+) {
+    ORIGINAL(
+        id = "original",
+        label = "Original (Off)",
+        shortLabel = "Original",
+        targetWidth = 0
+    ),
+    HD_1080P(
+        id = "1080p",
+        label = "1080p HD",
+        shortLabel = "1080p HD",
+        targetWidth = 1080
+    ),
+    QHD_1440P(
+        id = "1440p",
+        label = "1440p 2K (Recommended)",
+        shortLabel = "1440p 2K",
+        targetWidth = 1440
+    ),
+    UHD_2160P(
+        id = "2160p",
+        label = "2160p 4K Ultra",
+        shortLabel = "2160p 4K",
+        targetWidth = 2160
+    );
+
+    companion object {
+        fun fromStored(value: String?): UpscaleTargetResolution {
+            val trimmed = value?.trim().orEmpty()
+            if (trimmed.isEmpty()) return QHD_1440P
+            return entries.firstOrNull {
+                it.name.equals(trimmed, ignoreCase = true) ||
+                    it.id.equals(trimmed, ignoreCase = true)
+            } ?: QHD_1440P
+        }
+    }
+}
+
+enum class LineArtSharpenStrength(
+    val id: String,
+    val label: String,
+    val amount: Float,
+    val edgeThreshold: Int
+) {
+    OFF(
+        id = "off",
+        label = "Off",
+        amount = 0.0f,
+        edgeThreshold = 999
+    ),
+    SOFT(
+        id = "soft",
+        label = "Soft",
+        amount = 0.42f,
+        edgeThreshold = 16
+    ),
+    CRISP(
+        id = "crisp",
+        label = "Crisp (Default)",
+        amount = 0.72f,
+        edgeThreshold = 12
+    ),
+    ULTRA(
+        id = "ultra",
+        label = "Ultra",
+        amount = 1.05f,
+        edgeThreshold = 9
+    );
+
+    companion object {
+        fun fromStored(value: String?): LineArtSharpenStrength {
+            val trimmed = value?.trim().orEmpty()
+            if (trimmed.isEmpty()) return CRISP
+            return entries.firstOrNull {
+                it.name.equals(trimmed, ignoreCase = true) ||
+                    it.id.equals(trimmed, ignoreCase = true)
+            } ?: CRISP
+        }
+    }
+}
+
 data class AppSettings(
     val apiKeys: List<ApiKeyEntry> = emptyList(),
     val modelPreset: ModelPreset = ModelPreset.GEMINI_3_5_FLASH_LITE,
@@ -190,6 +276,9 @@ data class AppSettings(
     val sarvamApiKey: String = "",
     val openRouterApiKey: String = "",
     val characterGlossary: String = "",
+    val upscaleResolution: UpscaleTargetResolution = UpscaleTargetResolution.QHD_1440P,
+    val enhanceColorContrast: Boolean = true,
+    val sharpenStrength: LineArtSharpenStrength = LineArtSharpenStrength.CRISP,
     val translateSfx: Boolean = true,
     val autoRetryRateLimit: Boolean = true,
     val signedInEmail: String = "",

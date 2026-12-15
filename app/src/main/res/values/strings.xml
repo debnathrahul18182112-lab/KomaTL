@@ -290,4 +290,16 @@
     <string name="eclipse_labs_empty_desc">Live experimental modules will appear here automatically when enabled.</string>
     <string name="eclipse_labs_invalid_url_title">Module URL unavailable</string>
     <string name="eclipse_labs_invalid_url_desc">Only secure HTTPS module URLs or inline HTML modules can open in Labs.</string>
+
+    <!-- On-Device HD Upscaler & Anime Color/Line-Art Enhancer -->
+    <string name="settings_upscaler_section">HD Upscaler &amp; Color Enhance</string>
+    <string name="settings_upscaler_free_badge">On-Device • Free</string>
+    <string name="settings_upscaler_subtitle">Upscales raw scans and sharpens anime line-art on-device before English typesetting — zero API cost, OOM-safe.</string>
+    <string name="settings_upscaler_resolution_label">Target Resolution</string>
+    <string name="settings_upscaler_color_title">Color &amp; Contrast Enhance</string>
+    <string name="settings_upscaler_color_desc">Boosts faded colored manga vibrance, cleans whites, deepens blacks, and crispens ink lines.</string>
+    <string name="settings_upscaler_sharpen_label">Line-Art Sharpen Strength</string>
+    <string name="settings_upscaler_safe_footer">OOM-safe max dimension: %1$dpx • Runs automatically before English rendering.</string>
+    <string name="library_enhance_chapter">Enhance Chapter</string>
+    <string name="enhance_dialog_title">Enhancing Chapter in HD</string>
 </resources>

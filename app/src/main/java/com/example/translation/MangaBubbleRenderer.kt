@@ -14,6 +14,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
+import com.example.data.SettingsRepository
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
@@ -201,74 +202,26 @@ class MangaBubbleRenderer(private val context: Context) {
     }
 
     /**
-     * Decodes the manga page and ensures an HD canvas (width >= 1600px, max side capped at 3200px)
-     * with smooth bilinear upscaling so English typography renders razor-sharp with zero pixelation.
+     * Decodes the manga page safely and runs the on-device HD Manga Upscaler & Anime
+     * Color/Line-Art Enhancer BEFORE Pass 1 wiping and Pass 2 English typesetting, so artwork
+     * is upscaled and crisp first and English text renders at full target resolution.
      */
     private fun decodeMutableCappedBitmap(file: File): Bitmap {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.absolutePath, bounds)
-        val rawW = bounds.outWidth.coerceAtLeast(1)
-        val rawH = bounds.outHeight.coerceAtLeast(1)
-
-        var sampleSize = 1
-        while (max(rawW / sampleSize, rawH / sampleSize) > MAX_RENDER_DIM * 2) {
-            sampleSize *= 2
-        }
-
-        val decodeOpts = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-            inMutable = true
-        }
-
-        val decoded = BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
+        val settings = SettingsRepository(context).loadSettings()
+        val enhanceOptions = MangaImageEnhancer.EnhanceOptions.fromSettings(settings)
+        val maxSafeDim = MangaImageEnhancer.getMaxSafeDimension()
+        val decoded = MangaImageEnhancer.decodeSafeBitmap(file, maxSafeDim)
             ?: throw IllegalStateException("Unable to decode manga page: ${file.name}")
 
-        val curW = decoded.width.coerceAtLeast(1)
-        val curH = decoded.height.coerceAtLeast(1)
-        val maxSide = max(curW, curH)
-
-        val sized = try {
-            when {
-                curW < MIN_HD_WIDTH -> {
-                    val desiredScale = MIN_HD_WIDTH.toFloat() / curW.toFloat()
-                    val maxAllowedScale = MAX_RENDER_DIM.toFloat() / maxSide.toFloat()
-                    val scale = min(desiredScale, maxAllowedScale)
-                    if (scale > 1.01f) {
-                        val targetW = (curW * scale).roundToInt().coerceAtLeast(1)
-                        val targetH = (curH * scale).roundToInt().coerceAtLeast(1)
-                        val scaled = Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
-                        if (scaled !== decoded) decoded.recycle()
-                        scaled
-                    } else {
-                        decoded
-                    }
-                }
-
-                maxSide > MAX_RENDER_DIM -> {
-                    val scale = MAX_RENDER_DIM.toFloat() / maxSide.toFloat()
-                    val targetW = (curW * scale).roundToInt().coerceAtLeast(1)
-                    val targetH = (curH * scale).roundToInt().coerceAtLeast(1)
-                    val scaled = Bitmap.createScaledBitmap(decoded, targetW, targetH, true)
-                    if (scaled !== decoded) decoded.recycle()
-                    scaled
-                }
-
-                else -> decoded
-            }
+        return try {
+            MangaImageEnhancer.enhanceBitmap(
+                source = decoded,
+                options = enhanceOptions,
+                minWidthFloor = MIN_HD_WIDTH
+            )
         } catch (t: Throwable) {
             if (!decoded.isRecycled) decoded.recycle()
             throw t
-        }
-
-        return if (sized.isMutable && sized.config == Bitmap.Config.ARGB_8888) {
-            sized
-        } else {
-            try {
-                sized.copy(Bitmap.Config.ARGB_8888, true)
-            } finally {
-                if (!sized.isRecycled) sized.recycle()
-            }
         }
     }
 

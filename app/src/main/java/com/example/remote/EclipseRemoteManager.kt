@@ -105,6 +105,10 @@ object EclipseRemoteManager {
         return _config.value.getRemoteVar(key, defaultValue)
     }
 
+    fun getVar(key: String, defaultValue: String = ""): String {
+        return getRemoteVar(key, defaultValue)
+    }
+
     private fun loadCachedConfig(context: Context) {
         try {
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

@@ -88,8 +88,10 @@ import com.example.R
 import com.example.data.ApiKeyEntry
 import com.example.data.AppSettings
 import com.example.data.AppThemePreset
+import com.example.data.LineArtSharpenStrength
 import com.example.data.ModelPreset
 import com.example.data.TranslationEngineMode
+import com.example.data.UpscaleTargetResolution
 import com.example.translation.DiscoveredModel
 import com.example.translation.GeminiMangaTranslator
 import com.example.translation.ModelDiscoveryResult
@@ -137,8 +139,12 @@ fun SettingsScreen(
     onSaveSarvamApiKey: (String) -> Unit,
     onSaveOpenRouterApiKey: (String) -> Unit,
     onSaveCharacterGlossary: (String) -> Unit,
+    onSelectUpscaleResolution: (UpscaleTargetResolution) -> Unit,
+    onEnhanceColorContrastChange: (Boolean) -> Unit,
+    onSelectSharpenStrength: (LineArtSharpenStrength) -> Unit,
     onTranslateSfxChange: (Boolean) -> Unit,
     onAutoRetryChange: (Boolean) -> Unit,
+    hdEnhancerEnabled: Boolean = true,
     enabledLabsCount: Int = 0,
     onOpenLabs: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -862,6 +868,18 @@ fun SettingsScreen(
                             fontWeight = FontWeight.Bold
                         )
                     }
+                }
+            }
+
+            // 2a. On-Device HD Upscaler & Anime Color/Line-Art Enhancer (gated via Eclipse Core)
+            if (hdEnhancerEnabled) {
+                item(key = "hd_upscaler_section") {
+                    HdUpscalerSettingsCard(
+                        settings = settings,
+                        onSelectResolution = onSelectUpscaleResolution,
+                        onEnhanceColorContrastChange = onEnhanceColorContrastChange,
+                        onSelectSharpenStrength = onSelectSharpenStrength
+                    )
                 }
             }
 

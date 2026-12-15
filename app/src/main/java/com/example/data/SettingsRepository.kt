@@ -36,6 +36,9 @@ class SettingsRepository(context: Context) {
         private const val KEY_OPENROUTER_API_KEY = "backup_openrouter_api_key"
         private const val KEY_CHARACTER_GLOSSARY = "character_gender_glossary"
         private const val KEY_APP_THEME = "app_theme_preset"
+        private const val KEY_UPSCALE_RESOLUTION = "hd_upscale_resolution"
+        private const val KEY_ENHANCE_COLOR_CONTRAST = "hd_enhance_color_contrast"
+        private const val KEY_SHARPEN_STRENGTH = "hd_sharpen_strength"
     }
 
     fun loadSettings(): AppSettings {
@@ -75,6 +78,16 @@ class SettingsRepository(context: Context) {
         val sarvamApiKey = prefs.getString(KEY_SARVAM_API_KEY, "").orEmpty()
         val openRouterApiKey = prefs.getString(KEY_OPENROUTER_API_KEY, "").orEmpty()
         val characterGlossary = prefs.getString(KEY_CHARACTER_GLOSSARY, "").orEmpty()
+        val upscaleResolution = UpscaleTargetResolution.fromStored(
+            prefs.getString(KEY_UPSCALE_RESOLUTION, null)
+        )
+        val enhanceColorContrast = prefs.getBoolean(
+            KEY_ENHANCE_COLOR_CONTRAST,
+            upscaleResolution != UpscaleTargetResolution.ORIGINAL
+        )
+        val sharpenStrength = LineArtSharpenStrength.fromStored(
+            prefs.getString(KEY_SHARPEN_STRENGTH, null)
+        )
         val email = prefs.getString(KEY_SIGNED_IN_EMAIL, "").orEmpty()
         val displayName = prefs.getString(KEY_SIGNED_IN_NAME, "").orEmpty()
         val photoUrl = prefs.getString(KEY_SIGNED_IN_PHOTO, "").orEmpty()
@@ -94,6 +107,9 @@ class SettingsRepository(context: Context) {
             sarvamApiKey = sarvamApiKey,
             openRouterApiKey = openRouterApiKey,
             characterGlossary = characterGlossary,
+            upscaleResolution = upscaleResolution,
+            enhanceColorContrast = enhanceColorContrast,
+            sharpenStrength = sharpenStrength,
             translateSfx = translateSfx,
             autoRetryRateLimit = autoRetry,
             signedInEmail = email,
@@ -207,6 +223,26 @@ class SettingsRepository(context: Context) {
 
     fun updateCharacterGlossary(glossary: String): AppSettings {
         prefs.edit().putString(KEY_CHARACTER_GLOSSARY, glossary.trim()).apply()
+        return loadSettings()
+    }
+
+    fun updateUpscaleResolution(resolution: UpscaleTargetResolution): AppSettings {
+        val editor = prefs.edit().putString(KEY_UPSCALE_RESOLUTION, resolution.id)
+        // Automatically enable color & contrast enhance when user turns upscaling on from Original
+        if (resolution != UpscaleTargetResolution.ORIGINAL && !prefs.contains(KEY_ENHANCE_COLOR_CONTRAST)) {
+            editor.putBoolean(KEY_ENHANCE_COLOR_CONTRAST, true)
+        }
+        editor.apply()
+        return loadSettings()
+    }
+
+    fun updateEnhanceColorContrast(enabled: Boolean): AppSettings {
+        prefs.edit().putBoolean(KEY_ENHANCE_COLOR_CONTRAST, enabled).apply()
+        return loadSettings()
+    }
+
+    fun updateSharpenStrength(strength: LineArtSharpenStrength): AppSettings {
+        prefs.edit().putString(KEY_SHARPEN_STRENGTH, strength.id).apply()
         return loadSettings()
     }
 

@@ -39,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -125,6 +126,8 @@ fun LibraryScreen(
     onOpenReader: (MangaChapter) -> Unit,
     onOpenInKomaVault: (MangaChapter) -> Unit,
     onTranslateChapter: (MangaChapter) -> Unit,
+    onEnhanceChapter: (MangaChapter) -> Unit = {},
+    hdEnhancerEnabled: Boolean = true,
     onExportChapter: (MangaChapter) -> Unit,
     onDeleteChapter: (MangaChapter) -> Unit,
     modifier: Modifier = Modifier
@@ -427,9 +430,11 @@ fun LibraryScreen(
                         chapter = chapter,
                         isQueued = chapter.id in queuedChapterIds,
                         isTranslating = chapter.id == activeTranslatingChapterId,
+                        hdEnhancerEnabled = hdEnhancerEnabled,
                         onOpenReader = { onOpenReader(chapter) },
                         onOpenInKomaVault = { onOpenInKomaVault(chapter) },
                         onTranslateClick = { onTranslateChapter(chapter) },
+                        onEnhanceClick = { onEnhanceChapter(chapter) },
                         onExportClick = { onExportChapter(chapter) },
                         onDeleteClick = { chapterPendingDelete = chapter }
                     )
@@ -605,9 +610,11 @@ private fun ChapterGridCard(
     chapter: MangaChapter,
     isQueued: Boolean,
     isTranslating: Boolean,
+    hdEnhancerEnabled: Boolean,
     onOpenReader: () -> Unit,
     onOpenInKomaVault: () -> Unit,
     onTranslateClick: () -> Unit,
+    onEnhanceClick: () -> Unit,
     onExportClick: () -> Unit,
     onDeleteClick: () -> Unit
 ) {
@@ -927,6 +934,43 @@ private fun ChapterGridCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+
+            if (hdEnhancerEnabled) {
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Surface(
+                    onClick = onEnhanceClick,
+                    shape = RoundedCornerShape(12.dp),
+                    color = GlassSurfaceElevated,
+                    border = BorderStroke(1.dp, glassBorderBrush()),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .testTag("enhance_chapter_${chapter.id}")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoFixHigh,
+                            contentDescription = stringResource(R.string.library_enhance_chapter),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.library_enhance_chapter),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
