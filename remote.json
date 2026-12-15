@@ -1,7 +1,7 @@
 {
   "latestVersion": "2.6.1",
   "latestVersionCode": 25,
-  "releaseNotes": "- Added 100% free, unlimited On-Device HD Manga Upscaler (1080p / 1440p 2K / 2160p 4K) with Anime Color Vibrance & Line-Art Sharpening\n- Added standalone Enhance Chapter option on Library cards (OOM-safe for 200+ page volumes)\n- Fixed automatic startup Update Available popup using instant GitHub Contents API check and root-level dialog hosting",
-  "apkUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v2.6.1/Kana-v2.6.1.apk",
-  "downloadUrl": "https://github.com/debnathrahul18182112-lab/KomaTL/releases/download/v2.6.1/Kana-v2.6.1.apk"
+  "releaseNotes": "- Added 100% free, unlimited On-Device HD Manga Upscaler (1080p \/ 1440p 2K \/ 2160p 4K) with Anime Color Vibrance & Line-Art Sharpening\n- Added standalone Enhance Chapter option on Library cards (OOM-safe for 200+ page volumes)\n- Fixed automatic startup Update Available popup using instant GitHub Contents API check and root-level dialog hosting",
+  "apkUrl": "https:\/\/github.com\/debnathrahul18182112-lab\/KomaTL\/releases\/download\/v2.6.1\/Kana-v2.6.1.apk",
+  "downloadUrl": "https:\/\/github.com\/debnathrahul18182112-lab\/KomaTL\/releases\/download\/v2.6.1\/Kana-v2.6.1.apk"
 }
